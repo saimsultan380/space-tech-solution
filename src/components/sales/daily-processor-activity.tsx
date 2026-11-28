@@ -292,6 +292,11 @@ function ProcessorNotesModal({
                                       </span>
                                     )}
                                   </div>
+                                  {parsedAgent.confirmationNumber && (
+                                    <p className="text-xs font-semibold text-sky-700 dark:text-sky-300">
+                                      Confirmation #: <span className="font-mono">{parsedAgent.confirmationNumber}</span>
+                                    </p>
+                                  )}
                                   {parsedAgent.remarks && (
                                     <p className="text-xs text-foreground/80 italic pt-1 border-t border-sky-500/15">
                                       &ldquo;{parsedAgent.remarks}&rdquo;
@@ -364,6 +369,11 @@ function ProcessorNotesModal({
                                       </span>
                                     )}
                                   </div>
+                                  {parsedProc.confirmationNumber && (
+                                    <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                                      Confirmation #: <span className="font-mono">{parsedProc.confirmationNumber}</span>
+                                    </p>
+                                  )}
                                   {parsedProc.remarks && (
                                     <p className="text-xs text-foreground/80 italic pt-1 border-t border-emerald-500/20">
                                       &ldquo;{parsedProc.remarks}&rdquo;

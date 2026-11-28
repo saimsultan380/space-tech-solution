@@ -34,15 +34,16 @@ export function SaleAttachmentsSection(props: {
   initialAttachments: SaleAttachment[];
   mode: "view" | "edit" | "create";
   userRole: UserRole;
+  allowUpload?: boolean;
 }) {
-  const { saleId, initialAttachments, mode, userRole } = props;
+  const { saleId, initialAttachments, mode, userRole, allowUpload } = props;
   const [attachments, setAttachments] = useState<SaleAttachment[]>(initialAttachments);
   const [uploading, setUploading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [preview, setPreview] = useState<SaleAttachment | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<SaleAttachment | null>(null);
   const canDelete = userRole === "super_admin" || mode === "edit";
-  const canUpload = mode === "edit";
+  const canUpload = mode === "edit" || mode === "view" || Boolean(allowUpload);
 
   const images = useMemo(() => attachments.filter((a) => isImageMime(a.mime_type)), [attachments]);
   const docs = useMemo(() => attachments.filter((a) => !isImageMime(a.mime_type)), [attachments]);
@@ -134,6 +135,10 @@ export function SaleAttachmentsSection(props: {
             </div>
           )}
         </div>
+        <p className="text-xs text-muted-foreground flex items-center gap-1.5 pt-1">
+          <span className="font-semibold text-foreground">Tip:</span>
+          Upload the bill image / screenshot if the bill has been paid online (e.g. Guest Pay confirmation).
+        </p>
         {mode === "create" && (
           <p className="text-xs text-muted-foreground">
             Save the sale first, then you can upload attachments from the Edit screen.

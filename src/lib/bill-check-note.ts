@@ -8,6 +8,7 @@ export interface StructuredBillCheck {
   dueAmount: string;
   lastPayment: string;
   isReversed: boolean;
+  confirmationNumber: string;
   remarks: string;
   raw: string;
 }
@@ -42,14 +43,19 @@ export function formatBillCheckNote(data: {
   dueAmount: string | number;
   lastPayment: string;
   isReversed: boolean;
+  confirmationNumber?: string;
   remarks?: string;
 }): string {
   const due = typeof data.dueAmount === "number" ? `$${data.dueAmount.toFixed(2)}` : data.dueAmount.trim();
   const last = data.lastPayment.trim();
   const rev = data.isReversed ? "YES" : "NO";
+  const conf = data.confirmationNumber?.trim();
   const rem = data.remarks?.trim();
 
   let formatted = `[BILL CHECK] Due: ${due} | Last Payment: ${last} | Reversed: ${rev}`;
+  if (conf) {
+    formatted += ` | Confirmation: ${conf}`;
+  }
   if (rem) {
     formatted += ` | Remarks: ${rem}`;
   }
@@ -67,16 +73,18 @@ export function parseBillCheckNote(content: string): StructuredBillCheck {
       dueAmount: "",
       lastPayment: "",
       isReversed: false,
+      confirmationNumber: "",
       remarks: trimmed,
       raw: trimmed,
     };
   }
 
-  // Format: [BILL CHECK] Due: ... | Last Payment: ... | Reversed: YES/NO [| Remarks: ...]
+  // Format: [BILL CHECK] Due: ... | Last Payment: ... | Reversed: YES/NO [| Confirmation: ...] [| Remarks: ...]
   const parts = trimmed.substring("[BILL CHECK]".length).split("|").map((p) => p.trim());
   let dueAmount = "";
   let lastPayment = "";
   let isReversed = false;
+  let confirmationNumber = "";
   let remarks = "";
 
   for (const part of parts) {
@@ -87,6 +95,8 @@ export function parseBillCheckNote(content: string): StructuredBillCheck {
     } else if (part.toLowerCase().startsWith("reversed:")) {
       const val = part.substring(9).trim().toUpperCase();
       isReversed = val === "YES" || val === "TRUE";
+    } else if (part.toLowerCase().startsWith("confirmation:")) {
+      confirmationNumber = part.substring(13).trim();
     } else if (part.toLowerCase().startsWith("remarks:")) {
       remarks = part.substring(8).trim();
     }
@@ -97,6 +107,7 @@ export function parseBillCheckNote(content: string): StructuredBillCheck {
     dueAmount,
     lastPayment,
     isReversed,
+    confirmationNumber,
     remarks,
     raw: trimmed,
   };

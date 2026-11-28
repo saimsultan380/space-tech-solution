@@ -137,7 +137,7 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
   const [dueAmount, setDueAmount] = useState("");
   const [lastPayment, setLastPayment] = useState("");
   const [isReversed, setIsReversed] = useState(false);
-  const [remarks, setRemarks] = useState("");
+  const [confirmationNumber, setConfirmationNumber] = useState("");
   const [isStructuredMode, setIsStructuredMode] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -179,7 +179,7 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
       setDueAmount("");
       setLastPayment("");
       setIsReversed(false);
-      setRemarks("");
+      setConfirmationNumber("");
       setError("");
     }
   };
@@ -212,11 +212,15 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
         setError("Both Due Amount and Last Payment are required to verify the bill.");
         return;
       }
+      if (isReversed && !confirmationNumber.trim()) {
+        setError("Please enter the Reverse Paid Confirmation Number.");
+        return;
+      }
       content = formatBillCheckNote({
         dueAmount,
         lastPayment,
         isReversed,
-        remarks,
+        confirmationNumber,
       });
     } else {
       content = draft.trim();
@@ -240,7 +244,7 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
       setDueAmount("");
       setLastPayment("");
       setIsReversed(false);
-      setRemarks("");
+      setConfirmationNumber("");
       await loadNotes();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not add the note");
@@ -424,6 +428,11 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
                             </span>
                           )}
                         </div>
+                        {parsed.confirmationNumber && (
+                          <p className="text-[11px] font-semibold text-primary pl-0.5">
+                            Conf #: {parsed.confirmationNumber}
+                          </p>
+                        )}
                         {parsed.remarks && (
                           <p className="text-[11px] text-muted-foreground italic pl-0.5">
                             {parsed.remarks}
@@ -504,12 +513,15 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
               </div>
 
               <div>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+                  {isReversed ? "Reverse Paid Confirmation # *" : "Confirmation # (If Bill Paid Online)"}
+                </label>
                 <input
                   type="text"
-                  value={remarks}
-                  onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="Additional remarks (optional)…"
-                  className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-hidden"
+                  value={confirmationNumber}
+                  onChange={(e) => setConfirmationNumber(e.target.value)}
+                  placeholder={isReversed ? "Enter reverse confirmation # (required)" : "e.g. Guest pay confirmation #"}
+                  className="mt-1 w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-hidden"
                   disabled={saving}
                 />
               </div>

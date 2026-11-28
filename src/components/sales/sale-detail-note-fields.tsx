@@ -143,6 +143,11 @@ function NoteItem({
               </span>
             )}
           </div>
+          {parsed.confirmationNumber && (
+            <p className="text-xs font-semibold text-primary pl-0.5">
+              Conf #: {parsed.confirmationNumber}
+            </p>
+          )}
           {parsed.remarks && (
             <p className="text-xs text-muted-foreground italic pl-0.5">
               &ldquo;{parsed.remarks}&rdquo;
@@ -179,7 +184,7 @@ function MultiNoteCard({
   const [dueAmount, setDueAmount] = useState("");
   const [lastPayment, setLastPayment] = useState("");
   const [isReversed, setIsReversed] = useState(false);
-  const [remarks, setRemarks] = useState("");
+  const [confirmationNumber, setConfirmationNumber] = useState("");
   const [isStructuredMode, setIsStructuredMode] = useState(type === "processing" || type === "sales");
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
@@ -191,11 +196,15 @@ function MultiNoteCard({
         setError("Both Due Amount and Last Payment are required to verify the bill.");
         return;
       }
+      if (isReversed && !confirmationNumber.trim()) {
+        setError("Please enter the Reverse Paid Confirmation Number.");
+        return;
+      }
       finalContent = formatBillCheckNote({
         dueAmount,
         lastPayment,
         isReversed,
-        remarks,
+        confirmationNumber,
       });
     } else {
       finalContent = content.trim();
@@ -218,7 +227,7 @@ function MultiNoteCard({
         setDueAmount("");
         setLastPayment("");
         setIsReversed(false);
-        setRemarks("");
+        setConfirmationNumber("");
         setIsAdding(false);
         router.refresh();
       } catch (e) {
@@ -346,12 +355,15 @@ function MultiNoteCard({
                 </div>
 
                 <div>
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+                    {isReversed ? "Reverse Paid Confirmation # *" : "Confirmation # (If Bill Paid Online)"}
+                  </label>
                   <input
                     type="text"
-                    value={remarks}
-                    onChange={(e) => setRemarks(e.target.value)}
-                    placeholder="Additional remarks (optional)…"
-                    className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-hidden"
+                    value={confirmationNumber}
+                    onChange={(e) => setConfirmationNumber(e.target.value)}
+                    placeholder={isReversed ? "Enter reverse confirmation # (required)" : "e.g. Guest pay confirmation #"}
+                    className="mt-1 w-full rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-hidden"
                     disabled={pending}
                   />
                 </div>

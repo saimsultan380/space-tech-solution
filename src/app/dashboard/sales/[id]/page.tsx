@@ -407,22 +407,8 @@ export default async function SaleDetailPage(props: {
         initialAttachments={attachments}
         mode="view"
         userRole={user.role}
+        allowUpload={true}
       />
-
-      {(() => {
-        const formattedNotes = notes.map((n) => ({
-          id: n.id,
-          content: n.content,
-          is_important: n.is_important,
-          created_at: n.created_at,
-          user: n.user ? {
-            id: n.user.id,
-            full_name: n.user.full_name,
-            role: n.user.role,
-          } : null,
-        }));
-        return <NotesSection notes={formattedNotes} saleId={params.id} />;
-      })()}
     </div>
   );
 }
