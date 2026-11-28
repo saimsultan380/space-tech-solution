@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AttendanceWidget } from "./attendance-widget";
 import { PayslipDashboardCard } from "@/components/payslips/payslip-dashboard-card";
+import { PerformanceAnalyticsWidget } from "./performance-analytics-widget";
 import { formatCurrency } from "@/lib/utils";
 import { useCurrency } from "@/components/providers/currency-provider";
 import {
@@ -142,6 +143,13 @@ export function ProcessorDashboard({
           <AttendanceWidget todayAttendance={todayAttendance} attendanceSettings={attendanceSettings} />
         </div>
       </div>
+
+      {/* Performance Analytics & AI Recommendations (Matching ESS Portal) */}
+      <PerformanceAnalyticsWidget
+        userId={user.id}
+        userName={user.full_name}
+        isSuperAdmin={false}
+      />
 
       <Card>
         <CardHeader>

@@ -7,6 +7,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AttendanceWidget } from "./attendance-widget";
 import { PayslipDashboardCard } from "@/components/payslips/payslip-dashboard-card";
+import { PerformanceAnalyticsWidget } from "./performance-analytics-widget";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { useCurrency } from "@/components/providers/currency-provider";
 import { createClient } from "@/lib/supabase/client";
@@ -226,6 +227,13 @@ export function AgentDashboard({
           />
         </div>
       </div>
+
+      {/* Performance Analytics & AI Recommendations (Matching ESS Portal) */}
+      <PerformanceAnalyticsWidget
+        userId={user.id}
+        userName={user.full_name}
+        isSuperAdmin={false}
+      />
 
       {/* Recent Sales */}
       <Card>

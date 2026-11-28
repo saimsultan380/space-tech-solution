@@ -8,6 +8,7 @@ import { RevenueChart } from "@/components/reports/charts/revenue-chart";
 import { SalesPerAgentChart } from "@/components/reports/charts/sales-per-agent-chart";
 import { ConversionChart } from "@/components/reports/charts/conversion-chart";
 import { PayslipDashboardCard } from "@/components/payslips/payslip-dashboard-card";
+import { PerformanceAnalyticsWidget } from "./performance-analytics-widget";
 import { formatCurrency } from "@/lib/utils";
 import { useCurrency } from "@/components/providers/currency-provider";
 import type { AppUser, Payslip } from "@/lib/types";
@@ -233,6 +234,13 @@ export function DashboardClient({
           companySettings={companySettings}
         />
       )}
+
+      {/* Performance Analytics & AI Recommendations (with Admin Team Summary) */}
+      <PerformanceAnalyticsWidget
+        isSuperAdmin={user.role === "super_admin"}
+        userId={user.id}
+        userName={user.full_name}
+      />
 
       {showCharts && (
         <div className="animate-[slide-up_0.3s_ease-out] space-y-5">
