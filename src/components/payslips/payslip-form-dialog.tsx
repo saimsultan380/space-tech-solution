@@ -20,7 +20,7 @@ import {
 } from "@/lib/actions/payslips";
 import type { Payslip, PayslipStatus } from "@/lib/types";
 import { formatCnic, cn } from "@/lib/utils";
-import { RefreshCw, Sparkles, Check, AlertTriangle } from "@/components/ui/icons";
+import { RefreshCw, TrendingUp, Check, AlertTriangle } from "@/components/ui/icons";
 
 interface EmployeeOption {
   id: string;
@@ -666,7 +666,7 @@ export function PayslipFormDialog({
           <div className="rounded-lg border border-border/60 bg-muted/30 p-3.5 text-xs space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-medium text-foreground">
-                <Sparkles className="h-4 w-4 text-primary" />
+                <TrendingUp className="h-4 w-4 text-primary" />
                 <span>Auto Commission & Net Pay Summary</span>
               </div>
               <span className="text-[11px] text-muted-foreground font-mono bg-background/50 px-2 py-0.5 rounded border border-border/50">

@@ -14,7 +14,7 @@ import {
   MousePointerClick,
   MessageSquare,
   LayoutGrid,
-  Sparkles,
+  Eye,
   Home,
   Users,
   BarChart3,
@@ -350,7 +350,7 @@ export function ThemeAppearance({ companySettings }: ThemeAppearanceProps) {
           {/* Right: Live Preview */}
           <div className="xl:sticky xl:top-6 space-y-4 self-start">
             <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground">
-              <Sparkles className="h-4 w-4" />
+              <Eye className="h-4 w-4" />
               Live Preview
             </div>
 

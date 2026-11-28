@@ -235,7 +235,7 @@ export function DashboardClient({
         />
       )}
 
-      {/* Performance Analytics & AI Recommendations (with Admin Team Summary) */}
+      {/* Performance & Productivity Analytics Overview */}
       <PerformanceAnalyticsWidget
         isSuperAdmin={user.role === "super_admin"}
         userId={user.id}

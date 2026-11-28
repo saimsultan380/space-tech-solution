@@ -9,15 +9,15 @@ import {
 } from "@/lib/actions/performance-analytics";
 import { Card, CardContent } from "@/components/ui/card";
 import {
-  Sparkles,
-  Zap,
+  BarChart3,
+  Target,
   Clock,
   CheckCircle2,
   AlertTriangle,
   Loader2,
   Users,
-  ChevronRight,
   TrendingUp,
+  Award,
 } from "@/components/ui/icons";
 
 interface PerformanceAnalyticsWidgetProps {
@@ -48,49 +48,49 @@ export function PerformanceAnalyticsWidget({
 
   return (
     <div className={`space-y-4 ${className}`}>
-      {/* ─── Top ESS Banner ─── */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/20 bg-gradient-to-r from-primary/10 via-background to-primary/5 p-3.5 sm:px-5 sm:py-3 shadow-xs">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs">
-            <Sparkles className="h-4 w-4" />
+      {/* ─── Top Enterprise Metrics Header Bar ─── */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-gradient-to-r from-card via-card to-muted/30 p-3.5 sm:px-5 sm:py-3 shadow-xs">
+        <div className="flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary shadow-2xs">
+            <BarChart3 className="h-4.5 w-4.5" />
           </span>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold tracking-wide uppercase text-primary">
-                AI Performance Portal
-              </span>
-              <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                Live Analytics
+              <h2 className="text-xs font-bold tracking-wider uppercase text-foreground">
+                Productivity & Attendance Metrics
+              </h2>
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                30-Day Cycle
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Review your 30-day productivity trends, punctuality & AI recommendations
+              Work hours tracking, punctuality ratios & operational shift consistency
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 font-medium shadow-2xs">
-            <span className="text-muted-foreground">On Time: </span>
+          <div className="rounded-lg border border-border bg-background px-3 py-1 font-medium shadow-2xs">
+            <span className="text-muted-foreground text-[11px]">On-Time Rate: </span>
             <strong className="text-foreground font-bold">
               {isLoading ? "…" : `${data?.onTimeRate ?? 85}%`}
             </strong>
           </div>
-          <div className="rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 font-medium shadow-2xs">
-            <span className="text-muted-foreground">Productivity: </span>
+          <div className="rounded-lg border border-border bg-background px-3 py-1 font-medium shadow-2xs">
+            <span className="text-muted-foreground text-[11px]">Productivity Index: </span>
             <strong className="text-foreground font-bold">
               {isLoading ? "…" : `${data?.productivityRate ?? 75}%`}
             </strong>
           </div>
           {isSuperAdmin && (
-            <div className="inline-flex rounded-lg border border-border p-0.5 bg-background">
+            <div className="inline-flex rounded-lg border border-border p-0.5 bg-background shadow-2xs">
               <button
                 type="button"
                 onClick={() => {
                   setViewTab("personal");
                   setSelectedMemberId(null);
                 }}
-                className={`rounded-md px-2.5 py-0.5 text-xs font-semibold transition-colors ${
+                className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
                   viewTab === "personal" && !selectedMemberId
                     ? "bg-primary text-primary-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
@@ -101,7 +101,7 @@ export function PerformanceAnalyticsWidget({
               <button
                 type="button"
                 onClick={() => setViewTab("team")}
-                className={`rounded-md px-2.5 py-0.5 text-xs font-semibold transition-colors ${
+                className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
                   viewTab === "team"
                     ? "bg-primary text-primary-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
@@ -125,7 +125,7 @@ export function PerformanceAnalyticsWidget({
                   Team Performance Summary
                 </h3>
                 <p className="text-[11px] text-muted-foreground">
-                  Click on any employee to inspect their individual 30-day performance graph & AI insights
+                  Select any employee to view their individual 30-day shift trends and performance evaluation
                 </p>
               </div>
             </div>
@@ -194,36 +194,36 @@ export function PerformanceAnalyticsWidget({
         </Card>
       ) : null}
 
-      {/* ─── Main Two-Column View (Performance Analytics + AI Recommendations) ─── */}
+      {/* ─── Main Two-Column View (Shift Analytics + Action Items) ─── */}
       {viewTab === "personal" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* ─── Left Column: Performance Analytics Graph (8 cols) ─── */}
-          <Card className="lg:col-span-8 border-border/80 bg-gradient-to-br from-card via-card to-primary/[0.03] shadow-sm">
+          {/* ─── Left Column: Working Hours & Shift Analytics (8 cols) ─── */}
+          <Card className="lg:col-span-8 border-border/80 bg-card shadow-sm">
             <CardContent className="p-4 sm:p-5 flex flex-col justify-between h-full">
               {/* Header row */}
               <div className="flex items-start justify-between gap-3 border-b border-border/50 pb-3">
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="text-base font-bold text-foreground">
-                      Performance Analytics
+                      Shift Attendance & Working Hours
                     </h3>
                     {selectedMemberId && (
                       <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                        Viewing Selected Member
+                        Selected Member
                       </span>
                     )}
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Last 30 days productivity trends and insights
+                    Daily logged work hours vs standard 8.0h shift target
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <div className="rounded-xl border border-primary/30 bg-primary/10 px-3 py-1.5 text-center shadow-xs">
-                    <span className="text-[9px] font-bold uppercase tracking-wider text-primary block">
+                  <div className="rounded-xl border border-border bg-muted/30 px-3 py-1.5 text-center shadow-2xs">
+                    <span className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground block">
                       SCORE
                     </span>
-                    <span className="text-xl font-black text-primary leading-none">
+                    <span className="text-xl font-black text-foreground leading-none">
                       {isLoading ? "…" : (data?.score ?? 56)}
                     </span>
                   </div>
@@ -233,21 +233,21 @@ export function PerformanceAnalyticsWidget({
               {/* Sub-Legend */}
               <div className="flex items-center justify-end gap-4 text-[11px] pt-2 text-muted-foreground">
                 <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-sky-500 shadow-2xs" />
-                  Work Hours
+                  <span className="h-2 w-2 rounded-full bg-blue-600" />
+                  Logged Hours
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-amber-500 shadow-2xs" />
+                  <span className="h-2 w-2 rounded-full bg-amber-500" />
                   Target (8.0h)
                 </span>
               </div>
 
-              {/* ─── Smooth Area / Trend Graph (Responsive SVG) ─── */}
+              {/* ─── Clean Area Chart (Responsive SVG) ─── */}
               <div className="relative mt-2 min-h-[220px] w-full flex-1">
                 {isLoading ? (
                   <div className="flex h-full min-h-[220px] items-center justify-center gap-2 text-muted-foreground">
                     <Loader2 className="h-5 w-5 animate-spin text-primary" />
-                    <span className="text-xs">Plotting 30-day productivity trends…</span>
+                    <span className="text-xs">Loading shift records…</span>
                   </div>
                 ) : (
                   <PerformanceAreaChart trends={data?.dailyTrends || []} />
@@ -256,50 +256,50 @@ export function PerformanceAnalyticsWidget({
             </CardContent>
           </Card>
 
-          {/* ─── Right Column: AI Recommendations (4 cols) ─── */}
-          <Card className="lg:col-span-4 border-border/80 bg-gradient-to-br from-card via-card to-amber-500/[0.02] shadow-sm">
+          {/* ─── Right Column: Operational Feedback & Action Items (4 cols) ─── */}
+          <Card className="lg:col-span-4 border-border/80 bg-card shadow-sm">
             <CardContent className="p-4 sm:p-5 flex flex-col justify-between h-full space-y-4">
               <div className="border-b border-border/50 pb-3 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <h3 className="text-base font-bold text-foreground">
-                    AI Recommendations
+                    Evaluation & Action Items
                   </h3>
                 </div>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/10 text-amber-500">
-                  <Zap className="h-4 w-4" />
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Target className="h-4 w-4" />
                 </span>
               </div>
 
               {isLoading ? (
                 <div className="flex items-center justify-center gap-2 py-12 text-muted-foreground">
-                  <Loader2 className="h-5 w-5 animate-spin text-amber-500" />
-                  <span className="text-xs">Analyzing recommendations…</span>
+                  <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                  <span className="text-xs">Evaluating performance metrics…</span>
                 </div>
               ) : (
                 <div className="space-y-3 flex-1 flex flex-col justify-center">
                   {(data?.recommendations || []).map((rec) => {
                     const isAlert = rec.type === "alert" || rec.category === "punctuality";
-                    const isWarning = rec.type === "warning" || rec.title.toLowerCase().includes("improvement");
+                    const isWarning = rec.type === "warning";
 
                     return (
                       <div
                         key={rec.id}
                         className={`rounded-xl border p-3.5 space-y-1.5 transition-all ${
                           isWarning
-                            ? "border-rose-500/25 bg-rose-500/[0.04] dark:bg-rose-500/[0.08]"
+                            ? "border-rose-500/25 bg-rose-500/[0.03] dark:bg-rose-500/[0.06]"
                             : isAlert
-                            ? "border-amber-500/25 bg-amber-500/[0.04] dark:bg-amber-500/[0.08]"
-                            : "border-emerald-500/25 bg-emerald-500/[0.04]"
+                            ? "border-amber-500/25 bg-amber-500/[0.03] dark:bg-amber-500/[0.06]"
+                            : "border-border/80 bg-muted/20"
                         }`}
                       >
                         <div className="flex items-center gap-2">
                           <span
-                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold ${
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[10px] font-bold ${
                               isWarning
                                 ? "bg-rose-500 text-white"
                                 : isAlert
                                 ? "bg-amber-500 text-white"
-                                : "bg-emerald-500 text-white"
+                                : "bg-primary text-primary-foreground"
                             }`}
                           >
                             {isWarning ? "!" : isAlert ? "⏰" : "✓"}
@@ -308,7 +308,7 @@ export function PerformanceAnalyticsWidget({
                             {rec.title}
                           </h4>
                         </div>
-                        <p className="text-[11px] leading-relaxed text-muted-foreground pl-8">
+                        <p className="text-[11px] leading-relaxed text-muted-foreground pl-7">
                           {rec.description}
                         </p>
                       </div>
@@ -318,8 +318,8 @@ export function PerformanceAnalyticsWidget({
               )}
 
               <div className="rounded-lg bg-muted/40 p-2.5 text-[10px] text-muted-foreground border border-border/40">
-                <span className="font-semibold text-foreground">AI Tip: </span>
-                Productivity scores refresh automatically based on daily biometric attendance & verified bill logs.
+                <span className="font-semibold text-foreground">Note: </span>
+                Productivity scores are calculated from biometric shift clock-ins & verified operational logs.
               </div>
             </CardContent>
           </Card>
@@ -329,10 +329,10 @@ export function PerformanceAnalyticsWidget({
   );
 }
 
-/* ─── Responsive Area Chart (Matching the UCP Portal screen) ─── */
+/* ─── Responsive Clean Area Chart ─── */
 function PerformanceAreaChart({ trends }: { trends: DailyWorkTrend[] }) {
   if (trends.length === 0) {
-    return <p className="text-center py-10 text-xs text-muted-foreground">No trends recorded yet.</p>;
+    return <p className="text-center py-10 text-xs text-muted-foreground">No records logged yet.</p>;
   }
 
   const maxHour = 12.0;
@@ -366,13 +366,13 @@ function PerformanceAreaChart({ trends }: { trends: DailyWorkTrend[] }) {
   return (
     <svg
       viewBox={`0 0 ${width} ${height}`}
-      className="h-full w-full overflow-visible font-mono select-none"
+      className="h-full w-full overflow-visible font-sans select-none"
       preserveAspectRatio="none"
     >
       <defs>
         <linearGradient id="areaGradient" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#0284c7" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="#0284c7" stopOpacity="0.0" />
+          <stop offset="0%" stopColor="#2563eb" stopOpacity="0.25" />
+          <stop offset="100%" stopColor="#2563eb" stopOpacity="0.0" />
         </linearGradient>
       </defs>
 
@@ -421,7 +421,7 @@ function PerformanceAreaChart({ trends }: { trends: DailyWorkTrend[] }) {
       <path
         d={pathD}
         fill="none"
-        stroke="#0284c7"
+        stroke="#2563eb"
         strokeWidth="2.5"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -434,8 +434,8 @@ function PerformanceAreaChart({ trends }: { trends: DailyWorkTrend[] }) {
           cx={p.x}
           cy={p.y}
           r={p.hours > 0 ? "2.5" : "1.5"}
-          fill={p.hours > 0 ? "#38bdf8" : "#94a3b8"}
-          stroke="#0f172a"
+          fill={p.hours > 0 ? "#2563eb" : "#94a3b8"}
+          stroke="#ffffff"
           strokeWidth="1"
         >
           <title>{`${p.date}: ${p.hours} hours`}</title>

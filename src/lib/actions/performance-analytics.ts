@@ -11,7 +11,7 @@ export interface DailyWorkTrend {
   targetHours: number;
 }
 
-export interface AIRecommendation {
+export interface PerformanceEvaluationItem {
   id: string;
   title: string;
   description: string;
@@ -38,7 +38,7 @@ export interface PerformanceAnalyticsData {
   productivityRate: number;
   totalWorkingHours: number;
   dailyTrends: DailyWorkTrend[];
-  recommendations: AIRecommendation[];
+  recommendations: PerformanceEvaluationItem[];
   teamSummary?: TeamMemberPerformance[];
 }
 
@@ -146,7 +146,7 @@ export async function getPerformanceAnalytics(
     ? Math.min(100, Math.round((totalHours / targetMonthlyHours) * 100))
     : 80;
 
-  // Composite Productivity Score (0-100)
+  // Composite Performance Score (0-100)
   const score = Math.min(
     100,
     Math.max(
@@ -159,22 +159,22 @@ export async function getPerformanceAnalytics(
     )
   );
 
-  // Generate dynamic AI Recommendations based on metrics
-  const recommendations: AIRecommendation[] = [];
+  // Dynamic feedback and evaluation points
+  const recommendations: PerformanceEvaluationItem[] = [];
 
   if (onTimeRate < 80) {
     recommendations.push({
       id: "rec-punctuality-alert",
       title: "Punctuality Alert",
-      description: `Your on-time check-in rate is ${onTimeRate}%. Arriving on time can boost your productivity score by up to 15 points.`,
+      description: `Current on-time arrival rate is ${onTimeRate}%. Consistent check-in adherence can improve overall score by up to 15 points.`,
       type: "alert",
       category: "punctuality",
     });
   } else {
     recommendations.push({
       id: "rec-punctuality-good",
-      title: "Strong Punctuality",
-      description: `Excellent track record! You arrived on-time for ${onTimeDays} shifts this month. Keep up the high standard.`,
+      title: "Punctuality Standard Met",
+      description: `Solid arrival track record with ${onTimeDays} on-time shifts recorded this cycle.`,
       type: "success",
       category: "punctuality",
     });
@@ -183,31 +183,31 @@ export async function getPerformanceAnalytics(
   if (totalHours < targetMonthlyHours * 0.8) {
     recommendations.push({
       id: "rec-improvement-needed",
-      title: "Improvement Needed",
-      description: "Focus on consistent daily work hours and completing full 8.0-hour shifts to reach optimal productivity.",
+      title: "Shift Hours Target",
+      description: "Consistent 8.0-hour shift fulfillment recommended to meet monthly operational targets.",
       type: "warning",
       category: "productivity",
     });
   } else {
     recommendations.push({
       id: "rec-work-hours",
-      title: "Consistent Working Hours",
-      description: `Logged ${totalHours.toFixed(1)} total working hours across the past 30 days. Shift targets are well met.`,
+      title: "Consistent Shift Hours",
+      description: `Logged ${totalHours.toFixed(1)} total working hours across the 30-day tracking window.`,
       type: "insight",
       category: "productivity",
     });
   }
 
-  // Quality insight
+  // Quality guideline
   recommendations.push({
     id: "rec-quality",
-    title: "Verification Quality Guideline",
-    description: "Ensure all online and guest pay bills include confirmation numbers and uploaded screenshot attachments.",
+    title: "Verification Compliance",
+    description: "Ensure all online and guest-pay processed bills include confirmation numbers and proof screenshots.",
     type: "insight",
     category: "quality",
   });
 
-  // If Super Admin, also fetch Team Summary
+  // Team summary for Super Admin
   let teamSummary: TeamMemberPerformance[] | undefined;
 
   if (isSuperAdmin) {

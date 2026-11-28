@@ -144,7 +144,7 @@ export function ProcessorDashboard({
         </div>
       </div>
 
-      {/* Performance Analytics & AI Recommendations (Matching ESS Portal) */}
+      {/* Performance & Productivity Analytics Overview */}
       <PerformanceAnalyticsWidget
         userId={user.id}
         userName={user.full_name}
