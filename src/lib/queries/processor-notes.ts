@@ -54,7 +54,7 @@ export async function getDailyProcessorNotes(
     await Promise.all([
       supabase
         .from("notes")
-        .select("id, user_id, created_at, sale_id, user:users(id, full_name, role)")
+        .select("id, user_id, created_at, sale_id, user:users!user_id(id, full_name, role)")
         .eq("type", "processing")
         .is("deleted_at", null)
         .gte("created_at", startIso)

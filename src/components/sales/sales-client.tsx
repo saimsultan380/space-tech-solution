@@ -575,12 +575,12 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
               />
             </div>
 
-            {/* Bill Screenshot Upload (file + Ctrl+V paste) */}
+            {/* Bill Screenshot Upload (file + Ctrl+V paste) - Optional */}
             <div className="border-t border-border/40 pt-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                   <Paperclip className="h-3 w-3" />
-                  Bill Screenshot
+                  Bill Screenshot (Optional)
                 </span>
                 <div className="flex items-center gap-1.5">
                   <span className="text-[10px] text-muted-foreground">Ctrl+V to paste</span>

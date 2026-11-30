@@ -10,7 +10,7 @@ export async function getNotes(params: { sale_id?: string; customer_id?: string;
   const supabase = await createClient();
   let query = supabase
     .from("notes")
-    .select("id, content, created_at, updated_at, is_important, type, sale_id, customer_id, user_id, deleted_at, deleted_by, user:users(id, full_name, role)")
+    .select("id, content, created_at, updated_at, is_important, type, sale_id, customer_id, user_id, deleted_at, deleted_by, user:users!user_id(id, full_name, role)")
     .is("deleted_at", null)
     .order("created_at", { ascending: false })
     .limit(100);
