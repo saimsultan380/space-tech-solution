@@ -3,8 +3,8 @@ import type { UserRole } from "@/lib/types";
 /** Default table page size. Every list uses the same page length. */
 export const DEFAULT_PAGE_SIZE = 24;
 
-/** Business timezone for dates, times, and attendance. US Eastern. */
-export const APP_TIMEZONE = "America/New_York";
+/** Business timezone for dates, times, and attendance. Pakistan Standard Time. */
+export const APP_TIMEZONE = "Asia/Karachi";
 
 export const DEFAULT_CURRENCY = "USD";
 

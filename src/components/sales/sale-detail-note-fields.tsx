@@ -30,6 +30,22 @@ interface SaleDetailNoteFieldsProps {
   notes: Note[];
 }
 
+function formatNoteDateTimePkt(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Karachi",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    }).format(new Date(iso));
+  } catch {
+    return formatDateTime(iso);
+  }
+}
+
 function NoteItem({
   note,
   onUpdate,
@@ -83,7 +99,7 @@ function NoteItem({
         </span>
         <div className="flex items-center gap-2">
           <span className="text-[10px] text-muted-foreground uppercase tracking-wider">
-            {formatDateTime(note.created_at)}
+            {formatNoteDateTimePkt(note.created_at)}
           </span>
           {!isEditing && (
             <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -185,13 +201,13 @@ function MultiNoteCard({
   const [lastPayment, setLastPayment] = useState("");
   const [isReversed, setIsReversed] = useState(false);
   const [confirmationNumber, setConfirmationNumber] = useState("");
-  const [isStructuredMode, setIsStructuredMode] = useState(type === "processing" || type === "sales");
+  const isStructuredType = type === "processing" || type === "sales";
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
 
   const handleAdd = () => {
     let finalContent = "";
-    if (isStructuredMode && (type === "processing" || type === "sales")) {
+    if (isStructuredType) {
       if (!dueAmount.trim() || !lastPayment.trim()) {
         setError("Both Due Amount and Last Payment are required to verify the bill.");
         return;
@@ -209,10 +225,6 @@ function MultiNoteCard({
     } else {
       finalContent = content.trim();
       if (!finalContent) return;
-      if ((type === "processing" || type === "sales") && isGenericNoteBanned(finalContent)) {
-        setError("Generic notes like 'checked' or 'paid' are not allowed. Please enter the actual Due Amount and Last Payment.");
-        return;
-      }
     }
 
     setError("");
@@ -288,25 +300,18 @@ function MultiNoteCard({
       <CardContent className="flex-1 flex flex-col gap-4">
         {isAdding && (
           <div className="space-y-3 rounded-lg border border-border/80 bg-muted/20 p-3 animate-in fade-in slide-in-from-top-2 duration-200">
-            {(type === "processing" || type === "sales") && (
+            {isStructuredType && (
               <div className="flex items-center justify-between border-b border-border/50 pb-2">
                 <span className="text-xs font-semibold text-foreground">
-                  {isStructuredMode ? "Structured Bill Verification Check" : "Free-text Note"}
+                  Structured Bill Verification Check
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsStructuredMode(!isStructuredMode);
-                    setError("");
-                  }}
-                  className="text-xs font-medium text-primary hover:underline"
-                >
-                  {isStructuredMode ? "Switch to Text" : "Switch to Bill Check Form"}
-                </button>
+                <span className="text-[10px] font-medium text-muted-foreground">
+                  Required: Due & Last Payment
+                </span>
               </div>
             )}
 
-            {isStructuredMode && (type === "processing" || type === "sales") ? (
+            {isStructuredType ? (
               <div className="space-y-2.5 text-xs">
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
@@ -395,7 +400,7 @@ function MultiNoteCard({
                 onClick={handleAdd}
                 disabled={
                   pending ||
-                  (isStructuredMode && (type === "processing" || type === "sales")
+                  (isStructuredType
                     ? !dueAmount.trim() || !lastPayment.trim()
                     : !content.trim())
                 }

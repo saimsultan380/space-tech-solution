@@ -31,28 +31,43 @@ import { parseBillCheckNote } from "@/lib/bill-check-note";
 interface DailyProcessorActivityProps {
   onSelectProcessor?: (processorName: string) => void;
   className?: string;
+  userRole?: string;
+  currentUserId?: string;
 }
 
+/** Returns today's date in YYYY-MM-DD in Pakistan Standard Time (UTC+5) */
 function getTodayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Karachi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
 }
 
+/** Returns yesterday's date in YYYY-MM-DD in Pakistan Standard Time (UTC+5) */
 function getYesterdayIso(): string {
-  const d = new Date();
-  d.setDate(d.getDate() - 1);
-  return d.toISOString().slice(0, 10);
+  const d = new Date(Date.now() - 86400000);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Karachi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
 }
 
+/** Formats a timestamp in Pakistan Standard Time (PKT, UTC+5), 12-hour */
 function formatDateTime(iso: string) {
   try {
-    return new Date(iso).toLocaleString([], {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Karachi",
       month: "short",
       day: "numeric",
       year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
       hour12: true,
-    });
+    }).format(new Date(iso));
   } catch {
     return iso;
   }
@@ -424,10 +439,13 @@ function ProcessorNotesModal({
 export function DailyProcessorActivity({
   onSelectProcessor,
   className,
+  userRole,
+  currentUserId,
 }: DailyProcessorActivityProps) {
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIso());
   const [collapsed, setCollapsed] = useState(false);
   const [openProcessor, setOpenProcessor] = useState<ProcessorDailyStat | null>(null);
+  const isSuperAdmin = userRole === "super_admin";
 
   const { data, isLoading } = useQuery({
     queryKey: ["daily-processor-notes", selectedDate],
@@ -435,6 +453,15 @@ export function DailyProcessorActivity({
     staleTime: 30000,
     refetchInterval: 30000,
   });
+
+  // Non-admins only see their own row
+  const visibleProcessors = data
+    ? isSuperAdmin || !currentUserId
+      ? data.processors
+      : data.processors.filter((p) => p.id === currentUserId)
+    : [];
+
+  const myNoteCount = visibleProcessors.reduce((acc, p) => acc + p.count, 0);
 
   const isToday = selectedDate === getTodayIso();
   const isYesterday = selectedDate === getYesterdayIso();
@@ -454,18 +481,20 @@ export function DailyProcessorActivity({
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="text-sm font-semibold text-foreground">
-                    Daily Processor Activity
+                    {isSuperAdmin ? "Daily Processor Activity" : "My Daily Activity"}
                   </h3>
                   <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
                     {isLoading ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     ) : (
-                      `${data?.totalNotes || 0} Bills Noted`
+                      `${myNoteCount} Bills Noted`
                     )}
                   </span>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  Click a processor to view bills checked & notes updated
+                  {isSuperAdmin
+                    ? "Click a processor to view bills checked & notes updated"
+                    : "Your bill verifications for the selected day"}
                 </p>
               </div>
             </div>
@@ -529,13 +558,15 @@ export function DailyProcessorActivity({
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
                   <span>Loading daily processor activity…</span>
                 </div>
-              ) : !data || data.processors.length === 0 ? (
+              ) : !data || visibleProcessors.length === 0 ? (
                 <p className="py-2 text-xs text-muted-foreground">
-                  No processing notes recorded on {selectedDate}.
+                  {isSuperAdmin
+                    ? `No processing notes recorded on ${selectedDate}.`
+                    : `No notes recorded by you on ${selectedDate}.`}
                 </p>
               ) : (
-                <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                  {data.processors.map((proc) => {
+                <div className={`grid gap-2 ${isSuperAdmin ? "sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "sm:grid-cols-1"}`}>
+                  {visibleProcessors.map((proc) => {
                     const hasActivity = proc.count > 0;
                     return (
                       <button

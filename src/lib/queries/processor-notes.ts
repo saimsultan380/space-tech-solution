@@ -37,9 +37,18 @@ export async function getDailyProcessorNotes(
   targetDate?: string,
 ): Promise<ProcessorDailySummary> {
   const supabase = createClient();
-  const date = targetDate || new Date().toISOString().slice(0, 10);
-  const startIso = `${date}T00:00:00.000Z`;
-  const endIso = `${date}T23:59:59.999Z`;
+  const date =
+    targetDate ||
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Karachi",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+  // Full calendar day in Pakistan Standard Time (UTC+5)
+  const startIso = new Date(`${date}T00:00:00+05:00`).toISOString();
+  const endIso = new Date(`${date}T23:59:59.999+05:00`).toISOString();
 
   const [{ data: notes, error: notesErr }, { data: processors, error: procErr }] =
     await Promise.all([
@@ -111,8 +120,9 @@ export async function getProcessorNoteDetail(
   targetDate: string,
 ): Promise<ProcessorNote[]> {
   const supabase = createClient();
-  const startIso = `${targetDate}T00:00:00.000Z`;
-  const endIso = `${targetDate}T23:59:59.999Z`;
+  // Full calendar day in Pakistan Standard Time (UTC+5)
+  const startIso = new Date(`${targetDate}T00:00:00+05:00`).toISOString();
+  const endIso = new Date(`${targetDate}T23:59:59.999+05:00`).toISOString();
 
   const { data, error } = await supabase
     .from("notes")

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,8 @@ import {
   updateSaleBillPaymentStatus,
 } from "@/lib/actions/sales";
 import { createNote, deleteNote, getNotes, updateNote } from "@/lib/actions/notes";
+import { createSaleAttachment } from "@/lib/actions/sale-attachments";
+import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import {
   formatBillCheckNote,
   parseBillCheckNote,
@@ -51,6 +53,9 @@ import {
   FileText,
   Loader2,
   AlertTriangle,
+  Paperclip,
+  ImageIcon,
+  Upload,
 } from "@/components/ui/icons";
 import { sanitizeRichText } from "@/lib/rich-text";
 import {
@@ -124,6 +129,7 @@ function formatNoteTime(date: string): string {
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    hour12: true,
   });
 }
 
@@ -147,6 +153,11 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
     sale.bill_payment_status ?? "",
   );
   const [savingStatus, setSavingStatus] = useState(false);
+
+  // Attachment / screenshot upload state
+  const [attachments, setAttachments] = useState<{ name: string; url: string }[]>([]);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const attachInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setBillPaymentStatus(sale.bill_payment_status ?? "");
@@ -283,6 +294,51 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
       setSaving(false);
     }
   };
+
+  const uploadImageFile = useCallback(
+    async (file: File) => {
+      setUploadingAttachment(true);
+      setError("");
+      try {
+        const supabase = createSupabaseClient();
+        const safeName = file.name.replace(/[^\w.\-()]/g, "_");
+        const path = `sales/${sale.id}/${Date.now()}-${safeName}`;
+        const { error: uploadError } = await supabase.storage
+          .from("avatars")
+          .upload(path, file, { upsert: false, cacheControl: "3600" });
+        if (uploadError) throw new Error(uploadError.message);
+        const { data } = supabase.storage.from("avatars").getPublicUrl(path);
+        await createSaleAttachment({
+          sale_id: sale.id,
+          file_name: file.name,
+          file_path: path,
+          file_url: data.publicUrl,
+          mime_type: file.type || "image/png",
+          size_bytes: file.size || 0,
+        });
+        setAttachments((prev) => [{ name: file.name, url: data.publicUrl }, ...prev]);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Upload failed");
+      } finally {
+        setUploadingAttachment(false);
+      }
+    },
+    [sale.id],
+  );
+
+  const handlePaste = useCallback(
+    (e: React.ClipboardEvent<HTMLDivElement>) => {
+      const items = Array.from(e.clipboardData.items);
+      const imageItem = items.find((item) => item.type.startsWith("image/"));
+      if (!imageItem) return;
+      e.preventDefault();
+      const file = imageItem.getAsFile();
+      if (!file) return;
+      const namedFile = new File([file], `paste-${Date.now()}.png`, { type: file.type });
+      void uploadImageFile(namedFile);
+    },
+    [uploadImageFile],
+  );
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
@@ -452,124 +508,140 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
 
           <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5">
             <p className="text-xs font-semibold text-foreground">Add Verification Check</p>
-            <button
-              type="button"
-              onClick={() => {
-                setIsStructuredMode(!isStructuredMode);
-                setError("");
-              }}
-              className="text-[11px] font-medium text-primary hover:underline"
-            >
-              {isStructuredMode ? "Switch to Text" : "Switch to Bill Check"}
-            </button>
           </div>
 
-          {isStructuredMode ? (
-            <div className="mt-2 space-y-2 rounded-lg border border-border/80 bg-background/60 p-2.5 text-xs">
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                    Due Amount ($) *
-                  </label>
-                  <input
-                    type="text"
-                    value={dueAmount}
-                    onChange={(e) => setDueAmount(e.target.value)}
-                    placeholder="e.g. 150.00"
-                    className="mt-1 w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-hidden"
-                    disabled={saving}
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                    Last Payment *
-                  </label>
-                  <input
-                    type="text"
-                    value={lastPayment}
-                    onChange={(e) => setLastPayment(e.target.value)}
-                    placeholder="e.g. 120.00 or date"
-                    className="mt-1 w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-hidden"
-                    disabled={saving}
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/40">
-                <span className="text-[11px] font-medium text-foreground">
-                  Payment Reversed / Alert?
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setIsReversed(!isReversed)}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                    isReversed
-                      ? "bg-rose-500 text-white shadow-xs"
-                      : "border border-border bg-muted/40 text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {isReversed ? "⚠️ Alert: Reversed" : "Off (Normal)"}
-                </button>
-              </div>
-
+          {/* Structured bill check form — always locked, no free-text bypass */}
+          <div
+            className="mt-2 space-y-2 rounded-lg border border-border/80 bg-background/60 p-2.5 text-xs"
+            onPaste={handlePaste}
+          >
+            <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
-                  {isReversed ? "Reverse Paid Confirmation # *" : "Confirmation # (If Bill Paid Online)"}
+                <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Due Amount ($) *
                 </label>
                 <input
                   type="text"
-                  value={confirmationNumber}
-                  onChange={(e) => setConfirmationNumber(e.target.value)}
-                  placeholder={isReversed ? "Enter reverse confirmation # (required)" : "e.g. Guest pay confirmation #"}
+                  value={dueAmount}
+                  onChange={(e) => setDueAmount(e.target.value)}
+                  placeholder="e.g. 150.00"
                   className="mt-1 w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-hidden"
                   disabled={saving}
                 />
               </div>
-
-              <div className="flex items-center justify-end pt-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-7 gap-1 px-3 text-xs"
-                  onClick={() => void handleAdd()}
-                  disabled={saving || !dueAmount.trim() || !lastPayment.trim()}
-                >
-                  {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-                  Save Bill Check
-                </Button>
+              <div>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Last Payment *
+                </label>
+                <input
+                  type="text"
+                  value={lastPayment}
+                  onChange={(e) => setLastPayment(e.target.value)}
+                  placeholder="e.g. 120.00 or date"
+                  className="mt-1 w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-hidden"
+                  disabled={saving}
+                />
               </div>
             </div>
-          ) : (
-            <div className="mt-2 space-y-2">
-              <Textarea
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="Processing notes (generic words like 'checked' or 'paid' are blocked)…"
-                className="min-h-[64px] text-xs"
+
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/40">
+              <span className="text-[11px] font-medium text-foreground">
+                Payment Reversed / Alert?
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsReversed(!isReversed)}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  isReversed
+                    ? "bg-rose-500 text-white shadow-xs"
+                    : "border border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {isReversed ? "⚠️ Alert: Reversed" : "Off (Normal)"}
+              </button>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+                {isReversed ? "Reverse Paid Confirmation # *" : "Confirmation # (If Bill Paid Online)"}
+              </label>
+              <input
+                type="text"
+                value={confirmationNumber}
+                onChange={(e) => setConfirmationNumber(e.target.value)}
+                placeholder={isReversed ? "Enter reverse confirmation # (required)" : "e.g. Guest pay confirmation #"}
+                className="mt-1 w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-hidden"
                 disabled={saving}
               />
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                  onClick={stampDraft}
-                  disabled={saving}
-                >
-                  Add timestamp
-                </button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-7 gap-1 px-2.5 text-xs"
-                  onClick={() => void handleAdd()}
-                  disabled={saving || !draft.trim()}
-                >
-                  {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-                  Add Note
-                </Button>
-              </div>
             </div>
-          )}
+
+            {/* Bill Screenshot Upload (file + Ctrl+V paste) */}
+            <div className="border-t border-border/40 pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <Paperclip className="h-3 w-3" />
+                  Bill Screenshot
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] text-muted-foreground">Ctrl+V to paste</span>
+                  <input
+                    ref={attachInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void uploadImageFile(file);
+                      e.target.value = "";
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => attachInputRef.current?.click()}
+                    disabled={uploadingAttachment}
+                    className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                  >
+                    {uploadingAttachment ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Upload className="h-3 w-3" />
+                    )}
+                    Upload
+                  </button>
+                </div>
+              </div>
+              {/* Uploaded previews */}
+              {attachments.length > 0 && (
+                <div className="mt-1.5 space-y-1">
+                  {attachments.map((a, i) => (
+                    <a
+                      key={i}
+                      href={a.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-1.5 text-[11px] text-primary hover:underline truncate"
+                    >
+                      <ImageIcon className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{a.name}</span>
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end pt-1">
+              <Button
+                type="button"
+                size="sm"
+                className="h-7 gap-1 px-3 text-xs"
+                onClick={() => void handleAdd()}
+                disabled={saving || !dueAmount.trim() || !lastPayment.trim()}
+              >
+                {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
+                Save Bill Check
+              </Button>
+            </div>
+          </div>
           {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
         </div>
       </PopoverContent>
@@ -1069,7 +1141,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
       </div>
 
       {/* Daily Processor Notes Activity */}
-      <DailyProcessorActivity />
+      <DailyProcessorActivity userRole={userRole} currentUserId={userId} />
 
       <Card>
         <CardHeader>
