@@ -226,12 +226,14 @@ export async function getPerformanceAnalytics(
     const { data: allSales } = await supabase
       .from("sales")
       .select("agent_id, status")
+      .is("deleted_at", null)
       .gte("created_at", `${startIsoDate}T00:00:00.000Z`);
 
     const { data: allNotes } = await supabase
       .from("notes")
       .select("user_id")
       .eq("type", "processing")
+      .is("deleted_at", null)
       .gte("created_at", `${startIsoDate}T00:00:00.000Z`);
 
     const salesCountByUser = new Map<string, number>();

@@ -288,6 +288,8 @@ export interface Note {
   is_important: boolean;
   type?: string | null;
   created_at: string;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
   user?: AppUser;
 }
 

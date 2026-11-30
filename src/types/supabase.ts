@@ -1053,6 +1053,8 @@ export type Database = {
           content: string
           created_at: string
           customer_id: string | null
+          deleted_at: string | null
+          deleted_by: string | null
           id: string
           is_important: boolean
           sale_id: string | null
@@ -1064,6 +1066,8 @@ export type Database = {
           content: string
           created_at?: string
           customer_id?: string | null
+          deleted_at?: string | null
+          deleted_by?: string | null
           id?: string
           is_important?: boolean
           sale_id?: string | null
@@ -1075,6 +1079,8 @@ export type Database = {
           content?: string
           created_at?: string
           customer_id?: string | null
+          deleted_at?: string | null
+          deleted_by?: string | null
           id?: string
           is_important?: boolean
           sale_id?: string | null

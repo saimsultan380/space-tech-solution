@@ -56,6 +56,7 @@ export async function getDailyProcessorNotes(
         .from("notes")
         .select("id, user_id, created_at, sale_id, user:users(id, full_name, role)")
         .eq("type", "processing")
+        .is("deleted_at", null)
         .gte("created_at", startIso)
         .lte("created_at", endIso),
       supabase
@@ -143,6 +144,7 @@ export async function getProcessorNoteDetail(
     )
     .eq("type", "processing")
     .eq("user_id", processorId)
+    .is("deleted_at", null)
     .gte("created_at", startIso)
     .lte("created_at", endIso)
     .order("created_at", { ascending: false });

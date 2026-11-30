@@ -24,6 +24,7 @@ import type { Sale } from "@/lib/types";
 interface SalesExportDropdownProps {
   filters?: {
     sale_type?: string;
+    subtype?: string;
     agent_id?: string;
     from_date?: string;
     to_date?: string;

@@ -134,6 +134,7 @@ export async function getCustomers(filters?: {
       .from("notes")
       .select("customer_id, content, created_at")
       .in("customer_id", ids)
+      .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(100);
 

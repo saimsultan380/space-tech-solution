@@ -21,7 +21,7 @@ import { Pagination } from "@/components/ui/pagination";
 
 import { formatCurrency, formatDate, formatInAppZone } from "@/lib/utils";
 import { useCurrency } from "@/components/providers/currency-provider";
-import { BILL_PAYMENT_STATUSES, SALE_TYPES } from "@/lib/constants";
+import { BILL_PAYMENT_STATUSES, SALE_TYPES, SALE_SUBTYPE_FILTERS } from "@/lib/constants";
 import { ChargeStatusPill } from "@/components/sales/charge-progress";
 import { parsePageSize } from "@/lib/page-size";
 import {
@@ -669,6 +669,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
   const page = Number(searchParams.get("page")) || 1;
   const pageSize = parsePageSize(searchParams.get("pageSize"));
   const typeFilter = searchParams.get("type") || "all";
+  const subtypeFilter = searchParams.get("subtype") || "all";
   const agentFilterParam = searchParams.get("agent_id") || "all";
   const agentFilter = userRole === "sales_agent" ? userId : agentFilterParam;
   const fromDateFilter = searchParams.get("from_date") || "";
@@ -710,6 +711,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
       page,
       pageSize,
       typeFilter,
+      subtypeFilter,
       agentFilter,
       fromDateFilter,
       toDateFilter,
@@ -720,6 +722,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
       getSales({
         agent_id: agentFilter,
         sale_type: typeFilter,
+        subtype: subtypeFilter,
         page,
         pageSize,
         from_date: fromDateFilter,
@@ -1008,6 +1011,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
           <SalesExportDropdown
             filters={{
               sale_type: typeFilter,
+              subtype: subtypeFilter,
               agent_id: agentFilter,
               from_date: fromDateFilter,
               to_date: toDateFilter,
@@ -1146,7 +1150,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
       <Card>
         <CardHeader>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-12">
-            <div className="relative sm:col-span-2 xl:col-span-4">
+            <div className="relative sm:col-span-2 xl:col-span-3">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 ref={inputRef}
@@ -1163,6 +1167,13 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
                 onChange={(e) => updateFilters({ type: e.target.value })}
               />
             </div>
+            <div className="xl:col-span-2 min-w-0">
+              <Select
+                options={SALE_SUBTYPE_FILTERS}
+                value={subtypeFilter}
+                onChange={(e) => updateFilters({ subtype: e.target.value })}
+              />
+            </div>
             {userRole !== "sales_agent" && (
               <div className="xl:col-span-2 min-w-0">
                 <Select
@@ -1175,7 +1186,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
                 />
               </div>
             )}
-            <div className="sm:col-span-1 xl:col-span-4 min-w-[220px]">
+            <div className={`sm:col-span-1 ${userRole === "sales_agent" ? "xl:col-span-3" : "xl:col-span-2"} min-w-[180px]`}>
               <DropdownRangeDatePicker
                 value={toDateRangeFromFilters(fromDateFilter, toDateFilter)}
                 onApply={(range) =>
@@ -1184,7 +1195,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
                 triggerClassName="h-11 w-full justify-start text-left font-normal"
               />
             </div>
-            <div className="sm:col-span-2 xl:col-span-2 min-w-0">
+            <div className={`sm:col-span-2 ${userRole === "sales_agent" ? "xl:col-span-2" : "xl:col-span-1"} min-w-0`}>
               <Button
                 variant="outline"
                 className="w-full"
@@ -1192,6 +1203,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
                   updateFilters({
                     q: "",
                     type: "all",
+                    subtype: "all",
                     agent_id: "all",
                     from_date: "",
                     to_date: "",

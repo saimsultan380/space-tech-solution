@@ -70,6 +70,7 @@ export default async function SaleDetailPage(props: {
       .from("notes")
       .select("id, content, created_at, updated_at, is_important, type, sale_id, customer_id, user_id, user:users(id, full_name, role)")
       .eq("sale_id", params.id)
+      .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(100),
     supabase

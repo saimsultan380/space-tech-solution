@@ -24,6 +24,7 @@ import {
   ExternalLink,
   StickyNote,
   PhoneCall,
+  Trash2,
 } from "@/components/ui/icons";
 // Removed PersonalNotepad import
 
@@ -43,6 +44,7 @@ const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
   MessageCircle,
   StickyNote,
   PhoneCall,
+  Trash2,
 };
 
 
@@ -82,7 +84,7 @@ const SECTION_CONFIG: Record<UserRole, { title: string; hrefs: string[] }[]> = {
     },
     {
       title: "System",
-      hrefs: ["/dashboard/settings"],
+      hrefs: ["/dashboard/trash", "/dashboard/settings"],
     },
   ],
   sales_agent: [
@@ -109,7 +111,7 @@ const SECTION_CONFIG: Record<UserRole, { title: string; hrefs: string[] }[]> = {
     },
     {
       title: "System",
-      hrefs: ["/dashboard/settings"],
+      hrefs: ["/dashboard/trash", "/dashboard/settings"],
     },
   ],
   processor: [
@@ -137,7 +139,7 @@ const SECTION_CONFIG: Record<UserRole, { title: string; hrefs: string[] }[]> = {
     },
     {
       title: "System",
-      hrefs: ["/dashboard/settings"],
+      hrefs: ["/dashboard/trash", "/dashboard/settings"],
     },
   ],
   merchant: [

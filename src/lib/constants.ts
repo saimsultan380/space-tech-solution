@@ -50,6 +50,13 @@ export const SALE_SUBTYPES = [
   { value: "cancellation", label: "Cancellation" },
 ];
 
+export const SALE_SUBTYPE_FILTERS = [
+  { value: "all", label: "All Subtypes" },
+  { value: "new", label: "New Sale" },
+  { value: "bill_premium", label: "Bill / Premium" },
+  { value: "cancellation", label: "Cancellation" },
+];
+
 export const UTILITY_SUBTYPES = [
   { value: "new", label: "New Sale" },
   { value: "bill", label: "Bill Sale" },
@@ -149,6 +156,7 @@ export const NAV_ITEMS = {
     { href: "/dashboard/leaves", label: "Leaves", icon: "CalendarDays" },
     { href: "/dashboard/reports", label: "Reports", icon: "BarChart3" },
     { href: "/dashboard/call-log", label: "Call Log", icon: "PhoneCall" },
+    { href: "/dashboard/trash", label: "Recycle Bin", icon: "Trash2" },
     { href: "/dashboard/settings", label: "Settings", icon: "Settings" },
   ],
   sales_agent: [
@@ -164,6 +172,7 @@ export const NAV_ITEMS = {
     { href: "/dashboard/payslips", label: "My Payslips", icon: "ReceiptText" },
     { href: "/dashboard/attendance", label: "Attendance", icon: "Clock" },
     { href: "/dashboard/leaves", label: "My Leaves", icon: "CalendarDays" },
+    { href: "/dashboard/trash", label: "Recycle Bin", icon: "Trash2" },
     { href: "/dashboard/settings", label: "Settings", icon: "Settings" },
   ],
   processor: [
@@ -178,6 +187,7 @@ export const NAV_ITEMS = {
     { href: "/dashboard/attendance", label: "Attendance", icon: "Clock" },
     { href: "/dashboard/leaves", label: "Leaves", icon: "CalendarDays" },
     { href: "/dashboard/marketing-budget", label: "Marketing Budget", icon: "Megaphone" },
+    { href: "/dashboard/trash", label: "Recycle Bin", icon: "Trash2" },
     { href: "/dashboard/settings", label: "Settings", icon: "Settings" },
   ],
   merchant: [

@@ -23,6 +23,7 @@ function applySalesFilters(
   filters?: {
     status?: string;
     sale_type?: string;
+    subtype?: string;
     agent_id?: string;
     from_date?: string;
     to_date?: string;
@@ -36,6 +37,13 @@ function applySalesFilters(
   }
   if (filters?.sale_type && filters.sale_type !== "all") {
     next = next.eq("sale_type", filters.sale_type);
+  }
+  if (filters?.subtype && filters.subtype !== "all") {
+    if (filters.subtype === "bill_premium") {
+      next = next.in("subtype", ["bill", "premium"]);
+    } else {
+      next = next.eq("subtype", filters.subtype);
+    }
   }
   if (filters?.agent_id && filters.agent_id !== "all") {
     next = next.eq("agent_id", filters.agent_id);
@@ -251,6 +259,7 @@ export async function getDuplicateSaleIds(
 export async function getSales(filters?: {
   status?: string;
   sale_type?: string;
+  subtype?: string;
   agent_id?: string;
   from_date?: string;
   to_date?: string;
@@ -291,9 +300,16 @@ export async function getSales(filters?: {
     );
   }
 
+  const statsPromise =
+    filters?.subtype && filters.subtype !== "all"
+      ? fetchSalesStatsFallback(supabase, filters)
+      : fetchSalesStatsRpc(supabase, filters).then(
+          (s) => s || fetchSalesStatsFallback(supabase, filters),
+        );
+
   const [{ data, error, count }, rpcStats, dupSaleIds] = await Promise.all([
     query.range(offset, offset + pageSize - 1),
-    fetchSalesStatsRpc(supabase, filters),
+    statsPromise,
     dupSaleIdsPromise,
   ]);
 
@@ -386,6 +402,7 @@ export async function getSales(filters?: {
 export async function getAllSalesForExport(filters?: {
   status?: string;
   sale_type?: string;
+  subtype?: string;
   agent_id?: string;
   from_date?: string;
   to_date?: string;

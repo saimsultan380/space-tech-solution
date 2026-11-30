@@ -10,7 +10,8 @@ export async function getNotes(params: { sale_id?: string; customer_id?: string;
   const supabase = await createClient();
   let query = supabase
     .from("notes")
-    .select("id, content, created_at, updated_at, is_important, type, sale_id, customer_id, user_id, user:users(id, full_name, role)")
+    .select("id, content, created_at, updated_at, is_important, type, sale_id, customer_id, user_id, deleted_at, deleted_by, user:users(id, full_name, role)")
+    .is("deleted_at", null)
     .order("created_at", { ascending: false })
     .limit(100);
 
@@ -75,7 +76,42 @@ export async function toggleNoteImportance(noteId: string, isImportant: boolean)
 }
 
 export async function deleteNote(noteId: string) {
+  const user = await requireAuth();
+  const supabase = await createClient();
+
+  // Soft delete: record timestamp and who deleted the note
+  const { error } = await supabase
+    .from("notes")
+    .update({
+      deleted_at: new Date().toISOString(),
+      deleted_by: user.id,
+    })
+    .eq("id", noteId);
+
+  if (error) throw new Error(error.message);
+}
+
+export async function restoreNote(noteId: string) {
   await requireAuth();
+  const supabase = await createClient();
+
+  // Restore from recycle bin
+  const { error } = await supabase
+    .from("notes")
+    .update({
+      deleted_at: null,
+      deleted_by: null,
+    })
+    .eq("id", noteId);
+
+  if (error) throw new Error(error.message);
+}
+
+export async function permanentlyDeleteNote(noteId: string) {
+  const user = await requireAuth();
+  if (user.role !== "super_admin") {
+    throw new Error("Only Super Admin can permanently delete items.");
+  }
   const supabase = await createClient();
 
   const { error } = await supabase.from("notes").delete().eq("id", noteId);
