@@ -220,40 +220,229 @@ async function fetchSalesStatsFallback(
   };
 }
 
+export interface DuplicateGroupMeta {
+  groupId: string;
+  count: number;
+  reason: string;
+  peerIds: string[];
+}
+
+export interface DuplicateGroupsResult {
+  dupIds: Set<string>;
+  metaById: Map<string, DuplicateGroupMeta>;
+  groupById: Map<string, string[]>;
+  orderedDupIds: string[];
+}
+
+function normPhone10(v: string | null | undefined): string {
+  const digits = (v || "").replace(/\D/g, "");
+  if (digits.length === 11 && digits.startsWith("1")) return digits.slice(1);
+  return digits.length >= 7 ? digits.slice(-10) : "";
+}
+
+function isUsTollFree10(digits10: string): boolean {
+  return /^(800|888|877|866|855|844|833)\d{7}$/.test(digits10);
+}
+
+function isPlaceholderDigits(digits: string): boolean {
+  if (!digits) return true;
+  if (/^(\d)\1+$/.test(digits)) return true;
+  return digits === "1234567890" || digits === "0123456789";
+}
+
+function looksLikeFormattedUsPhone(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (/^\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}$/.test(trimmed)) return true;
+  const digits = trimmed.replace(/\D/g, "");
+  const d10 = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  return d10.length === 10 && isUsTollFree10(d10);
+}
+
+function namesLikelyMatch(a: string | null | undefined, b: string | null | undefined): boolean {
+  const clean = (s: string | null | undefined) =>
+    (s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const na = clean(a);
+  const nb = clean(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const ta = na.split(" ").filter((t) => t.length >= 2);
+  const tb = nb.split(" ").filter((t) => t.length >= 2);
+  if (ta.length === 0 || tb.length === 0) return false;
+  return ta[0] === tb[0] && ta[ta.length - 1] === tb[tb.length - 1];
+}
+
+export async function getDuplicateGroups(
+  supabase: ReturnType<typeof createClient>,
+): Promise<DuplicateGroupsResult> {
+  type DupRow = {
+    id: string;
+    customer_name: string | null;
+    customer_phone: string | null;
+    utility_company_service_number: string | null;
+    utility_company_phone: string | null;
+    created_at: string;
+    customer: { account_no: string | null } | Array<{ account_no: string | null }> | null;
+  };
+
+  // Paginate past PostgREST's 1000-row cap so older/newer sale pairs are never missed.
+  const allSales: DupRow[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("sales")
+      .select(
+        "id, customer_name, customer_phone, utility_company_service_number, utility_company_phone, created_at, customer:customers(account_no)",
+      )
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .range(from, from + 999);
+
+    if (error || !data || data.length === 0) break;
+    allSales.push(...(data as unknown as DupRow[]));
+    if (data.length < 1000) break;
+  }
+
+  const parent = new Map<string, string>();
+  const find = (x: string): string => {
+    while (parent.get(x) !== x) {
+      const p = parent.get(x)!;
+      parent.set(x, parent.get(p)!);
+      x = p;
+    }
+    return x;
+  };
+  const union = (a: string, b: string) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent.set(rb, ra);
+  };
+
+  const phoneBuckets = new Map<string, DupRow[]>();
+  const accBuckets = new Map<string, DupRow[]>();
+
+  for (const r of allSales) {
+    parent.set(r.id, r.id);
+
+    const p = normPhone10(r.customer_phone);
+    const ucp = normPhone10(r.utility_company_phone);
+    if (p && !isUsTollFree10(p) && !isPlaceholderDigits(p) && p !== ucp) {
+      if (!phoneBuckets.has(p)) phoneBuckets.set(p, []);
+      phoneBuckets.get(p)!.push(r);
+    }
+
+    const cust = Array.isArray(r.customer) ? r.customer[0] : r.customer;
+    const rawCustAcc = (cust?.account_no || "").trim();
+    const rawServ = (r.utility_company_service_number || "").trim();
+    // utility_company_service_number often holds the utility's customer-service phone (e.g. PG&E 800-743-5000);
+    // skip any phone-like value so unrelated customers of the same utility company are never paired.
+    const candidateAcc =
+      rawCustAcc && !looksLikeFormattedUsPhone(rawCustAcc)
+        ? rawCustAcc
+        : rawServ && !looksLikeFormattedUsPhone(rawServ)
+          ? rawServ
+          : "";
+
+    const accDigits = candidateAcc.replace(/\D/g, "");
+    if (
+      candidateAcc &&
+      candidateAcc.length >= 5 &&
+      !(ucp && normPhone10(candidateAcc) === ucp) &&
+      !isPlaceholderDigits(accDigits)
+    ) {
+      const key = candidateAcc.toUpperCase();
+      if (!accBuckets.has(key)) accBuckets.set(key, []);
+      accBuckets.get(key)!.push(r);
+    }
+  }
+
+  const matchedPhonesById = new Map<string, Set<string>>();
+  for (const [phone, rows] of phoneBuckets) {
+    if (rows.length > 1) {
+      for (let i = 0; i < rows.length; i++) {
+        if (!matchedPhonesById.has(rows[i].id)) matchedPhonesById.set(rows[i].id, new Set());
+        matchedPhonesById.get(rows[i].id)!.add(phone);
+        if (i > 0) union(rows[0].id, rows[i].id);
+      }
+    }
+  }
+
+  const matchedAccsById = new Map<string, Set<string>>();
+  for (const [acc, rows] of accBuckets) {
+    if (rows.length > 1) {
+      for (let i = 0; i < rows.length; i++) {
+        for (let j = i + 1; j < rows.length; j++) {
+          if (namesLikelyMatch(rows[i].customer_name, rows[j].customer_name)) {
+            union(rows[i].id, rows[j].id);
+            if (!matchedAccsById.has(rows[i].id)) matchedAccsById.set(rows[i].id, new Set());
+            if (!matchedAccsById.has(rows[j].id)) matchedAccsById.set(rows[j].id, new Set());
+            matchedAccsById.get(rows[i].id)!.add(acc);
+            matchedAccsById.get(rows[j].id)!.add(acc);
+          }
+        }
+      }
+    }
+  }
+
+  const rawGroups = new Map<string, DupRow[]>();
+  for (const r of allSales) {
+    const root = find(r.id);
+    if (!rawGroups.has(root)) rawGroups.set(root, []);
+    rawGroups.get(root)!.push(r);
+  }
+
+  const dupGroups = Array.from(rawGroups.values())
+    .filter((g) => g.length > 1)
+    .map((g) => {
+      const sorted = [...g].sort((a, b) => b.created_at.localeCompare(a.created_at));
+      const groupId = [...g].map((r) => r.id).sort()[0];
+      return {
+        groupId,
+        rows: sorted,
+        latestAt: sorted[0].created_at,
+      };
+    })
+    .sort((a, b) => b.latestAt.localeCompare(a.latestAt));
+
+  const dupIds = new Set<string>();
+  const metaById = new Map<string, DuplicateGroupMeta>();
+  const groupById = new Map<string, string[]>();
+  const orderedDupIds: string[] = [];
+
+  for (const group of dupGroups) {
+    const peerIds = group.rows.map((r) => r.id);
+    groupById.set(group.groupId, peerIds);
+
+    const phones = new Set<string>();
+    const accs = new Set<string>();
+    for (const r of group.rows) {
+      matchedPhonesById.get(r.id)?.forEach((p) => phones.add(p));
+      matchedAccsById.get(r.id)?.forEach((a) => accs.add(a));
+    }
+
+    const parts: string[] = [];
+    if (phones.size > 0) parts.push(`phone ${Array.from(phones).join(", ")}`);
+    if (accs.size > 0) parts.push(`account ${Array.from(accs).join(", ")}`);
+    const reason = `${group.rows.length} sales share ${parts.join(" & ") || "customer details"}`;
+
+    for (const r of group.rows) {
+      dupIds.add(r.id);
+      orderedDupIds.push(r.id);
+      metaById.set(r.id, {
+        groupId: group.groupId,
+        count: group.rows.length,
+        reason,
+        peerIds,
+      });
+    }
+  }
+
+  return { dupIds, metaById, groupById, orderedDupIds };
+}
+
 export async function getDuplicateSaleIds(
   supabase: ReturnType<typeof createClient>,
 ): Promise<Set<string>> {
-  const { data: sales } = await supabase
-    .from("sales")
-    .select("id, customer_phone, utility_company_service_number")
-    .is("deleted_at", null)
-    .limit(3000);
-
-  const phoneMap = new Map<string, string[]>();
-  const servMap = new Map<string, string[]>();
-  const dupSaleIds = new Set<string>();
-
-  for (const s of sales || []) {
-    const p = (s.customer_phone || "").replace(/\D/g, "").slice(-10);
-    const acc = (s.utility_company_service_number || "").trim();
-    if (p && p.length >= 7) {
-      if (!phoneMap.has(p)) phoneMap.set(p, []);
-      phoneMap.get(p)!.push(s.id);
-    }
-    if (acc && acc.length >= 4) {
-      if (!servMap.has(acc)) servMap.set(acc, []);
-      servMap.get(acc)!.push(s.id);
-    }
-  }
-
-  for (const [, ids] of phoneMap) {
-    if (ids.length > 1) ids.forEach((id) => dupSaleIds.add(id));
-  }
-  for (const [, ids] of servMap) {
-    if (ids.length > 1) ids.forEach((id) => dupSaleIds.add(id));
-  }
-
-  return dupSaleIds;
+  const { dupIds } = await getDuplicateGroups(supabase);
+  return dupIds;
 }
 
 export async function getSales(filters?: {
@@ -267,6 +456,7 @@ export async function getSales(filters?: {
   pageSize?: number;
   search?: string;
   duplicates_only?: string | boolean;
+  dup_group?: string;
 }): Promise<{
   data: Sale[];
   count: number;
@@ -280,42 +470,188 @@ export async function getSales(filters?: {
   const pageSize = parsePageSize(filters?.pageSize);
   const offset = (page - 1) * pageSize;
 
-  const dupSaleIdsPromise = getDuplicateSaleIds(supabase);
+  const dupGroupsPromise = getDuplicateGroups(supabase);
 
-  let query = supabase
-    .from("sales")
-    .select(SALE_LIST_SELECT, { count: "exact" })
-    .order("created_at", { ascending: false });
-
-  query = applySalesFilters(query, filters);
-
+  const isDupGroupFilter = Boolean(filters?.dup_group?.trim());
   const isDuplicatesOnly =
-    filters?.duplicates_only === "true" || filters?.duplicates_only === true;
+    isDupGroupFilter ||
+    filters?.duplicates_only === "true" ||
+    filters?.duplicates_only === true;
+
+  let salesRows: Sale[] = [];
+  let count = 0;
+  let dupGroupsResult: DuplicateGroupsResult;
+  let rpcStats: SalesStats | null = null;
 
   if (isDuplicatesOnly) {
-    const dupIds = Array.from(await dupSaleIdsPromise);
-    query = query.in(
-      "id",
-      dupIds.length > 0 ? dupIds : ["00000000-0000-0000-0000-000000000000"],
-    );
+    dupGroupsResult = await dupGroupsPromise;
+    const { dupIds, metaById, groupById, orderedDupIds } = dupGroupsResult;
+
+    const orderIndex = new Map<string, number>();
+    orderedDupIds.forEach((id, idx) => orderIndex.set(id, idx));
+
+    let matchedIds: string[] = [];
+
+    if (isDupGroupFilter) {
+      const groupIds = groupById.get(filters!.dup_group!.trim()) || [];
+      if (filters?.agent_id && filters.agent_id !== "all") {
+        // Respect agent scoping if selected
+        const { data: scopedRows } = groupIds.length
+          ? await applySalesFilters(
+              supabase.from("sales").select("id").in("id", groupIds),
+              filters,
+            )
+          : { data: [] };
+        matchedIds = ((scopedRows || []) as Array<{ id: string }>).map((r) => r.id);
+      } else {
+        matchedIds = [...groupIds];
+      }
+    } else {
+      const hasNarrowingFilters = Boolean(
+        (filters?.status && filters.status !== "all") ||
+          (filters?.sale_type && filters.sale_type !== "all") ||
+          (filters?.subtype && filters.subtype !== "all") ||
+          (filters?.agent_id && filters.agent_id !== "all") ||
+          filters?.from_date ||
+          filters?.to_date ||
+          filters?.search?.trim(),
+      );
+
+      if (!hasNarrowingFilters) {
+        matchedIds = [...orderedDupIds];
+      } else {
+        const allDupIdList = Array.from(dupIds);
+        if (allDupIdList.length > 0) {
+          // Query matching IDs across dupIds (chunked by 500 to keep URL limits safe)
+          const foundIds = new Set<string>();
+          for (let i = 0; i < allDupIdList.length; i += 500) {
+            const chunk = allDupIdList.slice(i, i + 500);
+            const { data: idRows, error: idErr } = await applySalesFilters(
+              supabase.from("sales").select("id").in("id", chunk).limit(1000),
+              filters,
+            );
+            if (idErr) throw new Error(idErr.message);
+            for (const r of (idRows || []) as Array<{ id: string }>) {
+              foundIds.add(r.id);
+            }
+          }
+
+          // When searching by name/text in Duplicate view without explicit agent narrowing,
+          // include peer entries from the matched duplicate group so all 2+ entries appear together.
+          if (
+            filters?.search?.trim() &&
+            (!filters?.agent_id || filters.agent_id === "all")
+          ) {
+            for (const id of Array.from(foundIds)) {
+              const meta = metaById.get(id);
+              meta?.peerIds.forEach((pid) => foundIds.add(pid));
+            }
+          }
+
+          matchedIds = Array.from(foundIds);
+        }
+      }
+
+      matchedIds.sort(
+        (a, b) => (orderIndex.get(a) ?? 999999) - (orderIndex.get(b) ?? 999999),
+      );
+    }
+
+    count = matchedIds.length;
+    const pageIds = matchedIds.slice(offset, offset + pageSize);
+
+    if (pageIds.length > 0) {
+      const { data, error } = await supabase
+        .from("sales")
+        .select(SALE_LIST_SELECT)
+        .in("id", pageIds);
+      if (error) throw new Error(error.message);
+
+      const pageOrder = new Map<string, number>();
+      pageIds.forEach((id, idx) => pageOrder.set(id, idx));
+      salesRows = ((data || []) as unknown as Sale[]).sort(
+        (a, b) => (pageOrder.get(a.id) ?? 999) - (pageOrder.get(b.id) ?? 999),
+      );
+    }
+
+    // Compute stats scoped to matched duplicate rows (or emptyStats if none)
+    if (matchedIds.length > 0) {
+      const statsRows: Array<{
+        id: string;
+        sale_type: string | null;
+        amount: number | null;
+        charged_amount: number | null;
+        chargebacks: Array<{ sale_id: string }> | null;
+      }> = [];
+      for (let i = 0; i < matchedIds.length; i += 500) {
+        const chunk = matchedIds.slice(i, i + 500);
+        const { data: chunkStats } = await supabase
+          .from("sales")
+          .select("id, sale_type, amount, charged_amount, chargebacks(sale_id)")
+          .in("id", chunk)
+          .limit(1000);
+        if (chunkStats) statsRows.push(...(chunkStats as typeof statsRows));
+      }
+      let cbImpact = 0;
+      const totals = statsRows.reduce(
+        (acc, row) => {
+          const amt = Number(row.amount || 0);
+          const chg = Number(row.charged_amount || 0);
+          acc.totalAmount += amt;
+          acc.totalChargedAmount += chg;
+          if (row.sale_type === "utility") acc.utilityCount += 1;
+          if (row.sale_type === "insurance") acc.insuranceCount += 1;
+          if (row.chargebacks && row.chargebacks.length > 0) cbImpact += chg;
+          return acc;
+        },
+        { totalAmount: 0, totalChargedAmount: 0, utilityCount: 0, insuranceCount: 0 },
+      );
+      const netCharged = totals.totalChargedAmount - cbImpact;
+      rpcStats = {
+        totalRecords: statsRows.length,
+        totalAmount: totals.totalAmount,
+        grossChargedAmount: totals.totalChargedAmount,
+        chargebackImpactedAmount: cbImpact,
+        totalChargedAmount: netCharged,
+        avgChargedAmount: statsRows.length > 0 ? netCharged / statsRows.length : 0,
+        utilityCount: totals.utilityCount,
+        insuranceCount: totals.insuranceCount,
+        duplicateCount: dupIds.size,
+      };
+    } else {
+      rpcStats = { ...emptyStats(), duplicateCount: dupIds.size };
+    }
+  } else {
+    let query = supabase
+      .from("sales")
+      .select(SALE_LIST_SELECT, { count: "exact" })
+      .order("created_at", { ascending: false });
+
+    query = applySalesFilters(query, filters);
+
+    const statsPromise =
+      filters?.subtype && filters.subtype !== "all"
+        ? fetchSalesStatsFallback(supabase, filters)
+        : fetchSalesStatsRpc(supabase, filters).then(
+            (s) => s || fetchSalesStatsFallback(supabase, filters),
+          );
+
+    const [{ data, error, count: totalCount }, resolvedStats, resolvedDups] =
+      await Promise.all([
+        query.range(offset, offset + pageSize - 1),
+        statsPromise,
+        dupGroupsPromise,
+      ]);
+
+    if (error) throw new Error(error.message);
+
+    salesRows = (data || []) as unknown as Sale[];
+    count = totalCount || 0;
+    rpcStats = resolvedStats;
+    dupGroupsResult = resolvedDups;
   }
 
-  const statsPromise =
-    filters?.subtype && filters.subtype !== "all"
-      ? fetchSalesStatsFallback(supabase, filters)
-      : fetchSalesStatsRpc(supabase, filters).then(
-          (s) => s || fetchSalesStatsFallback(supabase, filters),
-        );
-
-  const [{ data, error, count }, rpcStats, dupSaleIds] = await Promise.all([
-    query.range(offset, offset + pageSize - 1),
-    statsPromise,
-    dupSaleIdsPromise,
-  ]);
-
-  if (error) throw new Error(error.message);
-
-  const salesRows = (data || []) as unknown as Sale[];
+  const { dupIds, metaById } = dupGroupsResult;
   const saleIds = salesRows.map((sale) => sale.id);
   if (saleIds.length > 0) {
     const [{ data: charges }, { data: cbRows, error: cbError }] = await Promise.all([
@@ -378,23 +714,24 @@ export async function getSales(filters?: {
       sale.chargeback_status = cb?.status ?? null;
       sale.chargeback_date = cb?.date ?? null;
       sale.chargeback_reason = cb?.reason ?? null;
-      sale.is_duplicate = dupSaleIds.has(sale.id);
-      sale.duplicate_reason = sale.is_duplicate
-        ? "Shares phone number or utility account with another sale"
-        : null;
+      const dupMeta = metaById.get(sale.id);
+      sale.is_duplicate = Boolean(dupMeta);
+      sale.duplicate_count = dupMeta?.count ?? 0;
+      sale.duplicate_group_id = dupMeta?.groupId ?? null;
+      sale.duplicate_reason = dupMeta?.reason ?? null;
     }
   }
 
   const stats =
     rpcStats ?? (await fetchSalesStatsFallback(supabase, filters)) ?? emptyStats();
-  stats.duplicateCount = dupSaleIds.size;
+  stats.duplicateCount = dupIds.size;
 
   return {
     data: salesRows,
     count: count || 0,
     page,
     pageSize,
-    totalPages: Math.ceil((count || 0) / pageSize),
+    totalPages: Math.max(1, Math.ceil((count || 0) / pageSize)),
     stats,
   };
 }
@@ -448,7 +785,7 @@ export async function getAllSalesForExport(filters?: {
       }
     }
 
-    const dupSaleIds = await getDuplicateSaleIds(supabase);
+    const { metaById } = await getDuplicateGroups(supabase);
     for (const sale of salesRows) {
       const cb = cbBySale.get(String(sale.id));
       sale.has_chargeback = Boolean(cb);
@@ -456,10 +793,11 @@ export async function getAllSalesForExport(filters?: {
       sale.chargeback_status = cb?.status ?? null;
       sale.chargeback_date = cb?.date ?? null;
       sale.chargeback_reason = cb?.reason ?? null;
-      sale.is_duplicate = dupSaleIds.has(sale.id);
-      sale.duplicate_reason = sale.is_duplicate
-        ? "Shares phone number or utility account with another sale"
-        : null;
+      const dupMeta = metaById.get(sale.id);
+      sale.is_duplicate = Boolean(dupMeta);
+      sale.duplicate_count = dupMeta?.count ?? 0;
+      sale.duplicate_group_id = dupMeta?.groupId ?? null;
+      sale.duplicate_reason = dupMeta?.reason ?? null;
     }
   }
 

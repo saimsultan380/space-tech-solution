@@ -185,6 +185,8 @@ export interface Sale {
   chargebacks?: Array<{ id: string; status: string | null; date: string | null; reason: string | null }>;
   is_duplicate?: boolean;
   duplicate_reason?: string | null;
+  duplicate_count?: number;
+  duplicate_group_id?: string | null;
   customer?: Customer;
   agent?: AppUser;
   processor?: AppUser;

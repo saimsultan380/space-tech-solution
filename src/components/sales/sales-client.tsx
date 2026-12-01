@@ -675,6 +675,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
   const fromDateFilter = searchParams.get("from_date") || "";
   const toDateFilter = searchParams.get("to_date") || "";
   const duplicatesFilter = searchParams.get("duplicates") || "";
+  const dupGroupFilter = searchParams.get("dup_group") || "";
 
   const updateFilters = (
     updates: Record<string, string | number | undefined>,
@@ -717,6 +718,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
       toDateFilter,
       urlSearch,
       duplicatesFilter,
+      dupGroupFilter,
     ],
     queryFn: () =>
       getSales({
@@ -729,6 +731,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
         to_date: toDateFilter,
         search: urlSearch,
         duplicates_only: duplicatesFilter === "true",
+        dup_group: dupGroupFilter || undefined,
       }),
     staleTime: 15000,
     refetchInterval: 15000,
@@ -1103,18 +1106,19 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
         </Card>
         <Card
           className={`cursor-pointer transition-all ${
-            duplicatesFilter === "true"
+            duplicatesFilter === "true" || dupGroupFilter
               ? "ring-2 ring-amber-500 bg-amber-500/10"
               : "bg-gradient-to-br from-amber-500/[0.15] to-rose-500/[0.06] hover:border-amber-500/50"
           }`}
           onClick={() =>
             updateFilters({
-              duplicates: duplicatesFilter === "true" ? undefined : "true",
+              duplicates: duplicatesFilter === "true" || dupGroupFilter ? undefined : "true",
+              dup_group: undefined,
               page: 1,
             })
           }
           title={
-            duplicatesFilter === "true"
+            duplicatesFilter === "true" || dupGroupFilter
               ? "Showing only duplicate sales (click to reset)"
               : "Click to filter duplicate sales"
           }
@@ -1132,7 +1136,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
               {stats.duplicateCount || 0}
             </p>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              {duplicatesFilter === "true" ? (
+              {duplicatesFilter === "true" || dupGroupFilter ? (
                 <span className="font-semibold text-amber-600 dark:text-amber-400">
                   Active filter (click to reset)
                 </span>
@@ -1208,6 +1212,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
                     from_date: "",
                     to_date: "",
                     duplicates: undefined,
+                    dup_group: undefined,
                   })
                 }
               >
@@ -1217,6 +1222,48 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
           </div>
         </CardHeader>
         <CardContent className="relative">
+          {dupGroupFilter ? (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+              <div className="flex items-center gap-2 font-medium">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Showing all {count} matching {count === 1 ? "entry" : "entries"} for this duplicate group
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 border-amber-500/40 bg-background/70 px-2.5 text-xs hover:bg-background"
+                  onClick={() =>
+                    updateFilters({
+                      duplicates: "true",
+                      dup_group: undefined,
+                      page: 1,
+                    })
+                  }
+                >
+                  View all duplicates
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  onClick={() =>
+                    updateFilters({
+                      duplicates: undefined,
+                      dup_group: undefined,
+                      page: 1,
+                    })
+                  }
+                >
+                  Clear
+                </Button>
+              </div>
+            </div>
+          ) : null}
           <div className="overflow-x-auto">
             {sales.length === 0 ? (
               <EmptyState
@@ -1283,16 +1330,35 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
                             </span>
                           ) : null}
                           {sale.is_duplicate ? (
-                            <span
-                              className="mt-1 inline-flex w-fit max-w-full items-center gap-1 whitespace-nowrap rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400 leading-none"
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!sale.duplicate_group_id) return;
+                                updateFilters({
+                                  duplicates: "true",
+                                  dup_group: sale.duplicate_group_id,
+                                  q: "",
+                                  type: "all",
+                                  subtype: "all",
+                                  agent_id: userRole === "sales_agent" ? userId : "all",
+                                  from_date: "",
+                                  to_date: "",
+                                  page: 1,
+                                });
+                              }}
+                              className="mt-1 inline-flex w-fit max-w-full cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400 leading-none"
                               title={
-                                sale.duplicate_reason ||
-                                "Shares phone number or utility account with another sale"
+                                `${sale.duplicate_reason || "Shares customer phone or account with another sale"} — Click to view all ${sale.duplicate_count || 2} entries`
                               }
                             >
                               <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-                              <span>Duplicate Sale</span>
-                            </span>
+                              <span>
+                                Duplicate Sale
+                                {sale.duplicate_count && sale.duplicate_count > 1
+                                  ? ` (${sale.duplicate_count})`
+                                  : ""}
+                              </span>
+                            </button>
                           ) : null}
                           {isChargeback ? (
                             <Link
