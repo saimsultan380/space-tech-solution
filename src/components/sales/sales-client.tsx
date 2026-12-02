@@ -19,7 +19,15 @@ import {
 import { EmptyState, Spinner } from "@/components/ui/loading";
 import { Pagination } from "@/components/ui/pagination";
 
-import { formatCurrency, formatDate, formatInAppZone } from "@/lib/utils";
+import { formatCurrency, formatDate } from "@/lib/utils";
+import {
+  addDaysToIsoDate,
+  createDefaultShiftFilter,
+  formatNoteDateTimePkt,
+  getActiveShiftDatePkt,
+  isIsoInNoteWindow,
+  type NoteTimeFilter,
+} from "@/lib/note-time-filter";
 import { useCurrency } from "@/components/providers/currency-provider";
 import { BILL_PAYMENT_STATUSES, SALE_TYPES, SALE_SUBTYPE_FILTERS } from "@/lib/constants";
 import { ChargeStatusPill } from "@/components/sales/charge-progress";
@@ -56,6 +64,8 @@ import {
   Paperclip,
   ImageIcon,
   Upload,
+  Filter,
+  Clock,
 } from "@/components/ui/icons";
 import { sanitizeRichText } from "@/lib/rich-text";
 import {
@@ -123,15 +133,10 @@ function companyDisplayNumber(sale: Sale): string {
 }
 
 function formatNoteTime(date: string): string {
-  return formatInAppZone(date, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  });
+  return formatNoteDateTimePkt(date, true);
 }
+
+const SHOW_TIMESTAMPS_KEY = "crm_notes_show_timestamps";
 
 function SalesRawDataPopover({ sale }: { sale: Sale }) {
   const queryClient = useQueryClient();
@@ -158,6 +163,37 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
   const [attachments, setAttachments] = useState<{ name: string; url: string }[]>([]);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const attachInputRef = useRef<HTMLInputElement>(null);
+
+  // Notes time filter & timestamp setting
+  const [showNoteFilter, setShowNoteFilter] = useState(false);
+  const [showTimestamps, setShowTimestamps] = useState(true);
+  const [noteTimeFilter, setNoteTimeFilter] = useState<NoteTimeFilter>(() => ({
+    ...createDefaultShiftFilter(),
+    mode: "all",
+  }));
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SHOW_TIMESTAMPS_KEY);
+      if (saved === "false") setShowTimestamps(false);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleToggleTimestamps = (next: boolean) => {
+    setShowTimestamps(next);
+    try {
+      window.localStorage.setItem(SHOW_TIMESTAMPS_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const visibleNotes =
+    noteTimeFilter.mode === "all"
+      ? notes
+      : notes.filter((n) => isIsoInNoteWindow(n.created_at, noteTimeFilter));
 
   useEffect(() => {
     setBillPaymentStatus(sale.bill_payment_status ?? "");
@@ -388,19 +424,125 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
             <p className="mt-1.5 text-[11px] text-muted-foreground">Saving status…</p>
           ) : null}
 
-          <div className="mt-3 flex items-center justify-between">
+          <div className="mt-3 flex items-center justify-between gap-2">
             <p className="text-xs font-semibold text-foreground">Processing Notes</p>
-            <span className="text-[10px] text-muted-foreground font-medium">
-              {notes.length} note{notes.length !== 1 ? "s" : ""}
-            </span>
+            <div className="flex items-center gap-2">
+              {notes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowNoteFilter(!showNoteFilter)}
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border transition-colors ${
+                    showNoteFilter || noteTimeFilter.mode !== "all"
+                      ? "border-primary/50 bg-primary/10 text-primary"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                  title="Filter notes by PKT shift/time & toggle timestamps"
+                >
+                  <Filter className="h-2.5 w-2.5" />
+                  <span>Filter</span>
+                </button>
+              )}
+              <span className="text-[10px] text-muted-foreground font-medium">
+                {visibleNotes.length} note{visibleNotes.length !== 1 ? "s" : ""}
+              </span>
+            </div>
           </div>
+
+          {showNoteFilter && (
+            <div className="mt-2 rounded-md border border-border bg-background p-2 space-y-1.5 text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setNoteTimeFilter((prev) => ({ ...prev, mode: "all" }))}
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium border ${
+                      noteTimeFilter.mode === "all"
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-muted/40 text-muted-foreground"
+                    }`}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNoteTimeFilter(createDefaultShiftFilter())}
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium border ${
+                      noteTimeFilter.mode === "shift"
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-muted/40 text-muted-foreground"
+                    }`}
+                  >
+                    Shift 8PM–5AM
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNoteTimeFilter((prev) => ({
+                        ...prev,
+                        mode: "custom",
+                        fromDate: prev.fromDate || getActiveShiftDatePkt(),
+                        toDate: prev.toDate || addDaysToIsoDate(getActiveShiftDatePkt(), 1),
+                      }))
+                    }
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium border ${
+                      noteTimeFilter.mode === "custom"
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-muted/40 text-muted-foreground"
+                    }`}
+                  >
+                    Custom Time
+                  </button>
+                </div>
+                <label className="inline-flex items-center gap-1 cursor-pointer select-none text-[10px] font-medium text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={showTimestamps}
+                    onChange={(e) => handleToggleTimestamps(e.target.checked)}
+                    className="h-3 w-3 rounded border-border accent-primary"
+                  />
+                  <span>Timestamps (PKT)</span>
+                </label>
+              </div>
+              {noteTimeFilter.mode === "custom" && (
+                <div className="grid grid-cols-2 gap-1 pt-1 border-t border-border/50">
+                  <input
+                    type="date"
+                    value={noteTimeFilter.fromDate}
+                    onChange={(e) => setNoteTimeFilter((prev) => ({ ...prev, fromDate: e.target.value }))}
+                    className="rounded border border-border bg-background px-1 py-0.5 text-[10px]"
+                  />
+                  <input
+                    type="time"
+                    value={noteTimeFilter.fromTime}
+                    onChange={(e) => setNoteTimeFilter((prev) => ({ ...prev, fromTime: e.target.value }))}
+                    className="rounded border border-border bg-background px-1 py-0.5 text-[10px]"
+                  />
+                  <input
+                    type="date"
+                    value={noteTimeFilter.toDate}
+                    onChange={(e) => setNoteTimeFilter((prev) => ({ ...prev, toDate: e.target.value }))}
+                    className="rounded border border-border bg-background px-1 py-0.5 text-[10px]"
+                  />
+                  <input
+                    type="time"
+                    value={noteTimeFilter.toTime}
+                    onChange={(e) => setNoteTimeFilter((prev) => ({ ...prev, toTime: e.target.value }))}
+                    className="rounded border border-border bg-background px-1 py-0.5 text-[10px]"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="mt-2 max-h-40 space-y-2 overflow-y-auto">
             {loadingNotes && notes.length === 0 ? (
               <p className="text-xs text-muted-foreground">Loading notes…</p>
-            ) : notes.length === 0 ? (
-              <p className="text-xs text-muted-foreground italic">No processing notes yet.</p>
+            ) : visibleNotes.length === 0 ? (
+              <p className="text-xs text-muted-foreground italic">
+                {notes.length === 0 ? "No processing notes yet." : "No notes in selected shift/time."}
+              </p>
             ) : (
-              notes.map((note) => {
+              visibleNotes.map((note) => {
                 const parsed = parseBillCheckNote(note.content);
                 return (
                   <div key={note.id} className="rounded-md border border-border bg-background px-2.5 py-2">
@@ -409,8 +551,15 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
                         <span className="font-medium text-foreground">
                           {note.user?.full_name || "Staff"}
                         </span>
-                        {" · "}
-                        {formatNoteTime(note.created_at)}
+                        {showTimestamps && (
+                          <>
+                            {" · "}
+                            <span className="inline-flex items-center gap-0.5">
+                              <Clock className="inline h-2.5 w-2.5 text-primary" />
+                              {formatNoteTime(note.created_at)}
+                            </span>
+                          </>
+                        )}
                       </p>
                       <div className="flex shrink-0 items-center gap-0.5">
                         <button

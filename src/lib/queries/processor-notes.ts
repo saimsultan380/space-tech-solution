@@ -1,4 +1,9 @@
 import { createClient } from "@/lib/supabase/client";
+import {
+  createDefaultShiftFilter,
+  resolveNoteWindowUtc,
+  type NoteTimeFilter,
+} from "@/lib/note-time-filter";
 
 export interface ProcessorDailyStat {
   id: string;
@@ -9,6 +14,7 @@ export interface ProcessorDailyStat {
 
 export interface ProcessorDailySummary {
   date: string;
+  windowLabel: string;
   totalNotes: number;
   processors: ProcessorDailyStat[];
 }
@@ -34,31 +40,30 @@ export interface ProcessorNote {
 }
 
 export async function getDailyProcessorNotes(
-  targetDate?: string,
+  targetFilter?: NoteTimeFilter | string,
 ): Promise<ProcessorDailySummary> {
   const supabase = createClient();
-  const date =
-    targetDate ||
-    new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Karachi",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date());
+  const resolved = resolveNoteWindowUtc(targetFilter || createDefaultShiftFilter());
+  const shiftDate =
+    typeof targetFilter === "string"
+      ? targetFilter
+      : targetFilter?.shiftDate || createDefaultShiftFilter().shiftDate;
 
-  // Full calendar day in Pakistan Standard Time (UTC+5)
-  const startIso = new Date(`${date}T00:00:00+05:00`).toISOString();
-  const endIso = new Date(`${date}T23:59:59.999+05:00`).toISOString();
+  let notesQuery = supabase
+    .from("notes")
+    .select("id, user_id, created_at, sale_id, user:users!user_id(id, full_name, role)")
+    .eq("type", "processing")
+    .is("deleted_at", null);
+
+  if (resolved) {
+    notesQuery = notesQuery
+      .gte("created_at", resolved.startIso)
+      .lte("created_at", resolved.endIso);
+  }
 
   const [{ data: notes, error: notesErr }, { data: processors, error: procErr }] =
     await Promise.all([
-      supabase
-        .from("notes")
-        .select("id, user_id, created_at, sale_id, user:users!user_id(id, full_name, role)")
-        .eq("type", "processing")
-        .is("deleted_at", null)
-        .gte("created_at", startIso)
-        .lte("created_at", endIso),
+      notesQuery.limit(1000),
       supabase
         .from("users")
         .select("id, full_name, role")
@@ -109,23 +114,22 @@ export async function getDailyProcessorNotes(
     .sort((a, b) => b.count - a.count);
 
   return {
-    date,
+    date: shiftDate,
+    windowLabel: resolved?.label || "All Dates (PKT)",
     totalNotes: (notes || []).length,
     processors: processorList,
   };
 }
 
-/** Fetch full notes for a specific processor on a date, with sale context */
+/** Fetch full notes for a specific processor within a shift/date/time filter, with sale context */
 export async function getProcessorNoteDetail(
   processorId: string,
-  targetDate: string,
+  targetFilter: NoteTimeFilter | string,
 ): Promise<ProcessorNote[]> {
   const supabase = createClient();
-  // Full calendar day in Pakistan Standard Time (UTC+5)
-  const startIso = new Date(`${targetDate}T00:00:00+05:00`).toISOString();
-  const endIso = new Date(`${targetDate}T23:59:59.999+05:00`).toISOString();
+  const resolved = resolveNoteWindowUtc(targetFilter);
 
-  const { data, error } = await supabase
+  let query = supabase
     .from("notes")
     .select(
       `id, content, created_at, sale_id, user_id,
@@ -145,9 +149,13 @@ export async function getProcessorNoteDetail(
     .eq("type", "processing")
     .eq("user_id", processorId)
     .is("deleted_at", null)
-    .gte("created_at", startIso)
-    .lte("created_at", endIso)
     .order("created_at", { ascending: false });
+
+  if (resolved) {
+    query = query.gte("created_at", resolved.startIso).lte("created_at", resolved.endIso);
+  }
+
+  const { data, error } = await query.limit(1000);
 
   if (error) {
     console.error("[getProcessorNoteDetail] error:", error.message);

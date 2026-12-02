@@ -198,7 +198,7 @@ export function NotesSection({ notes, saleId, customerId }: NotesSectionProps) {
                     </Badge>
                   )}
                   <span className="text-xs text-muted-foreground sm:ml-1">
-                    {formatDateTime(note.created_at)}
+                    {formatDateTime(note.created_at)} PKT
                   </span>
                 </div>
                 <div className="flex items-center gap-1 self-end sm:self-auto">

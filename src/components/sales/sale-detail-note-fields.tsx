@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition, type ReactNode } from "react";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -16,42 +16,39 @@ import {
   Trash2,
   AlertTriangle,
   CheckCircle2,
+  Filter,
+  Clock,
 } from "@/components/ui/icons";
 import type { Note } from "@/lib/types";
-import { formatDateTime } from "@/lib/utils";
 import {
   formatBillCheckNote,
   parseBillCheckNote,
   isGenericNoteBanned,
 } from "@/lib/bill-check-note";
+import {
+  addDaysToIsoDate,
+  createDefaultShiftFilter,
+  formatNoteDateTimePkt,
+  getActiveShiftDatePkt,
+  isIsoInNoteWindow,
+  type NoteTimeFilter,
+} from "@/lib/note-time-filter";
+
+const SHOW_TIMESTAMPS_KEY = "crm_notes_show_timestamps";
 
 interface SaleDetailNoteFieldsProps {
   saleId: string;
   notes: Note[];
 }
 
-function formatNoteDateTimePkt(iso: string): string {
-  try {
-    return new Intl.DateTimeFormat("en-US", {
-      timeZone: "Asia/Karachi",
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: true,
-    }).format(new Date(iso));
-  } catch {
-    return formatDateTime(iso);
-  }
-}
-
 function NoteItem({
   note,
+  showTimestamp,
   onUpdate,
   onDelete,
 }: {
   note: Note;
+  showTimestamp: boolean;
   onUpdate: (id: string, content: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
@@ -98,9 +95,12 @@ function NoteItem({
           {note.user?.full_name || "System"}
         </span>
         <div className="flex items-center gap-2">
-          <span className="text-[10px] text-muted-foreground uppercase tracking-wider">
-            {formatNoteDateTimePkt(note.created_at)}
-          </span>
+          {showTimestamp && (
+            <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground tracking-wider">
+              <Clock className="h-2.5 w-2.5 text-primary" />
+              {formatNoteDateTimePkt(note.created_at, true)}
+            </span>
+          )}
           {!isEditing && (
             <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
               <button
@@ -204,6 +204,35 @@ function MultiNoteCard({
   const isStructuredType = type === "processing" || type === "sales";
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
+  const [showFilter, setShowFilter] = useState(false);
+  const [showTimestamps, setShowTimestamps] = useState(true);
+  const [timeFilter, setTimeFilter] = useState<NoteTimeFilter>(() => ({
+    ...createDefaultShiftFilter(),
+    mode: "all",
+  }));
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SHOW_TIMESTAMPS_KEY);
+      if (saved === "false") setShowTimestamps(false);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleToggleTimestamps = (next: boolean) => {
+    setShowTimestamps(next);
+    try {
+      window.localStorage.setItem(SHOW_TIMESTAMPS_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const filteredNotes =
+    timeFilter.mode === "all"
+      ? notes
+      : notes.filter((n) => isIsoInNoteWindow(n.created_at, timeFilter));
 
   const handleAdd = () => {
     let finalContent = "";
@@ -273,31 +302,131 @@ function MultiNoteCard({
           {icon}
           <span>{title}</span>
         </CardTitle>
-        <Button
-          type="button"
-          size="sm"
-          variant={isAdding ? "ghost" : "outline"}
-          className="h-8 px-3 gap-1.5"
-          onClick={() => {
-            setIsAdding(!isAdding);
-            setError("");
-          }}
-          disabled={pending}
-        >
-          {isAdding ? (
-            <>
-              <X className="h-3.5 w-3.5" />
-              Cancel
-            </>
-          ) : (
-            <>
-              <Plus className="h-3.5 w-3.5" />
-              Add Note
-            </>
+        <div className="flex items-center gap-1.5">
+          {notes.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant={showFilter || timeFilter.mode !== "all" ? "secondary" : "ghost"}
+              className="h-8 px-2.5 gap-1 text-xs"
+              onClick={() => setShowFilter(!showFilter)}
+              title="Notes time/date filter & timestamp setting (PKT)"
+            >
+              <Filter className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Filter</span>
+            </Button>
           )}
-        </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={isAdding ? "ghost" : "outline"}
+            className="h-8 px-3 gap-1.5"
+            onClick={() => {
+              setIsAdding(!isAdding);
+              setError("");
+            }}
+            disabled={pending}
+          >
+            {isAdding ? (
+              <>
+                <X className="h-3.5 w-3.5" />
+                Cancel
+              </>
+            ) : (
+              <>
+                <Plus className="h-3.5 w-3.5" />
+                Add Note
+              </>
+            )}
+          </Button>
+        </div>
       </CardHeader>
       <CardContent className="flex-1 flex flex-col gap-4">
+        {showFilter && (
+          <div className="rounded-lg border border-border/80 bg-muted/20 p-2.5 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setTimeFilter((prev) => ({ ...prev, mode: "all" }))}
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium border ${
+                    timeFilter.mode === "all"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTimeFilter(createDefaultShiftFilter())}
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium border ${
+                    timeFilter.mode === "shift"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Shift (8PM–5AM PKT)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTimeFilter((prev) => ({
+                      ...prev,
+                      mode: "custom",
+                      fromDate: prev.fromDate || getActiveShiftDatePkt(),
+                      toDate: prev.toDate || addDaysToIsoDate(getActiveShiftDatePkt(), 1),
+                    }))
+                  }
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium border ${
+                    timeFilter.mode === "custom"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Custom Time
+                </button>
+              </div>
+              <label className="inline-flex items-center gap-1 cursor-pointer select-none text-[11px] font-medium text-foreground">
+                <input
+                  type="checkbox"
+                  checked={showTimestamps}
+                  onChange={(e) => handleToggleTimestamps(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-border accent-primary"
+                />
+                <span>Timestamps (PKT)</span>
+              </label>
+            </div>
+            {timeFilter.mode === "custom" && (
+              <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-border/50">
+                <input
+                  type="date"
+                  value={timeFilter.fromDate}
+                  onChange={(e) => setTimeFilter((prev) => ({ ...prev, fromDate: e.target.value }))}
+                  className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                />
+                <input
+                  type="time"
+                  value={timeFilter.fromTime}
+                  onChange={(e) => setTimeFilter((prev) => ({ ...prev, fromTime: e.target.value }))}
+                  className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                />
+                <input
+                  type="date"
+                  value={timeFilter.toDate}
+                  onChange={(e) => setTimeFilter((prev) => ({ ...prev, toDate: e.target.value }))}
+                  className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                />
+                <input
+                  type="time"
+                  value={timeFilter.toTime}
+                  onChange={(e) => setTimeFilter((prev) => ({ ...prev, toTime: e.target.value }))}
+                  className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                />
+              </div>
+            )}
+          </div>
+        )}
         {isAdding && (
           <div className="space-y-3 rounded-lg border border-border/80 bg-muted/20 p-3 animate-in fade-in slide-in-from-top-2 duration-200">
             {isStructuredType && (
@@ -420,13 +549,18 @@ function MultiNoteCard({
         )}
 
         <div className="space-y-3 max-h-[400px] overflow-y-auto pr-1 custom-scrollbar">
-          {notes.length === 0 && !isAdding ? (
-            <p className="text-sm text-muted-foreground italic py-4">No notes recorded yet.</p>
+          {filteredNotes.length === 0 && !isAdding ? (
+            <p className="text-sm text-muted-foreground italic py-4">
+              {notes.length === 0
+                ? "No notes recorded yet."
+                : "No notes match the selected shift/time filter."}
+            </p>
           ) : (
-            notes.map((note) => (
+            filteredNotes.map((note) => (
               <NoteItem
                 key={note.id}
                 note={note}
+                showTimestamp={showTimestamps}
                 onUpdate={handleUpdateNote}
                 onDelete={handleDeleteNote}
               />
