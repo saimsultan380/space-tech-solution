@@ -124,22 +124,45 @@ function applyChargebackFilters(
   return scopedQuery;
 }
 
-export async function getChargebacks(filters?: {
-  page?: number;
-  pageSize?: number;
-  q?: string;
-  status?: ChargebackStatus | "all" | string;
-  assigned_to?: string;
-  from_date?: string;
-  to_date?: string;
-  min_amount?: number;
-  max_amount?: number;
-}) {
-  await requireAuth();
-  const supabase = await createClient();
-  const page = filters?.page || 1;
-  const pageSize = parsePageSize(filters?.pageSize);
-  const offset = (page - 1) * pageSize;
+const CHARGEBACK_LIST_SELECT =
+  "id, sale_id, date, reason, status, priority, assigned_to, created_at, updated_at, sale:sales(id, company_name, customer_name, customer_email, sale_type, subtype, charged_amount, created_at, agent_id, agent:users!sales_agent_id_fkey(full_name)), assignee:users!chargebacks_assigned_to_fkey(id, full_name)";
+
+const CHARGEBACK_EXPORT_SELECT =
+  "id, sale_id, date, reason, status, priority, assigned_to, created_at, sale:sales(id, company_name, customer_name, customer_email, customer_phone, sale_type, subtype, amount, charged_amount, sale_date, created_at, agent:users!sales_agent_id_fkey(full_name)), assignee:users!chargebacks_assigned_to_fkey(id, full_name)";
+
+export interface ChargebackExportRow {
+  id: string;
+  sale_id: string;
+  date: string;
+  reason: string;
+  status: string;
+  priority: ChargebackPriority;
+  created_at: string;
+  sale: {
+    id: string;
+    company_name: string;
+    customer_name?: string | null;
+    customer_email?: string | null;
+    customer_phone?: string | null;
+    sale_type?: string | null;
+    subtype?: string | null;
+    amount?: number | null;
+    charged_amount?: number | null;
+    sale_date?: string | null;
+    created_at: string;
+    agent: { full_name: string } | null;
+  } | null;
+  assignee: { id: string; full_name: string } | null;
+}
+
+async function buildChargebackQueryContext(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  filters?: ChargebackFilters,
+): Promise<{
+  search: string;
+  amountFilteredSaleIds: string[] | null;
+  searchContext?: ChargebackSearchContext;
+}> {
   const search = filters?.q?.trim() || "";
   const hasMinAmount = typeof filters?.min_amount === "number" && Number.isFinite(filters.min_amount);
   const hasMaxAmount = typeof filters?.max_amount === "number" && Number.isFinite(filters.max_amount);
@@ -195,8 +218,30 @@ export async function getChargebacks(filters?: {
     };
   }
 
-  const CHARGEBACK_LIST_SELECT =
-    "id, sale_id, date, reason, status, priority, assigned_to, created_at, updated_at, sale:sales(id, company_name, customer_name, customer_email, sale_type, subtype, charged_amount, created_at, agent_id, agent:users!sales_agent_id_fkey(full_name)), assignee:users!chargebacks_assigned_to_fkey(id, full_name)";
+  return { search, amountFilteredSaleIds, searchContext };
+}
+
+export async function getChargebacks(filters?: {
+  page?: number;
+  pageSize?: number;
+  q?: string;
+  status?: ChargebackStatus | "all" | string;
+  assigned_to?: string;
+  from_date?: string;
+  to_date?: string;
+  min_amount?: number;
+  max_amount?: number;
+}) {
+  await requireAuth();
+  const supabase = await createClient();
+  const page = filters?.page || 1;
+  const pageSize = parsePageSize(filters?.pageSize);
+  const offset = (page - 1) * pageSize;
+
+  const { search, amountFilteredSaleIds, searchContext } = await buildChargebackQueryContext(
+    supabase,
+    filters,
+  );
 
   const baseQuery = applyChargebackFilters(
     supabase
@@ -255,6 +300,63 @@ export async function getChargebacks(filters?: {
     totalPages: Math.ceil((count || 0) / pageSize),
     stats: stats ?? EMPTY_CHARGEBACK_STATS,
   };
+}
+
+/**
+ * Fetch all matching chargebacks across all pages for export,
+ * applying optional From/To date filters and active search/status/assignee/amount filters.
+ */
+export async function getAllChargebacksForExport(filters?: {
+  q?: string;
+  status?: ChargebackStatus | "all" | string;
+  assigned_to?: string;
+  from_date?: string;
+  to_date?: string;
+  min_amount?: number;
+  max_amount?: number;
+}): Promise<ChargebackExportRow[]> {
+  const user = await requireAuth();
+  const supabase = await createClient();
+
+  const effectiveFilters: ChargebackFilters = {
+    ...filters,
+    assigned_to: user.role === "sales_agent" ? user.id : filters?.assigned_to,
+  };
+
+  const { amountFilteredSaleIds, searchContext } = await buildChargebackQueryContext(
+    supabase,
+    effectiveFilters,
+  );
+
+  if (amountFilteredSaleIds && amountFilteredSaleIds.length === 0) {
+    return [];
+  }
+
+  const rows: ChargebackExportRow[] = [];
+  for (let from = 0; ; from += 1000) {
+    let query = applyChargebackFilters(
+      supabase
+        .from("chargebacks")
+        .select(CHARGEBACK_EXPORT_SELECT)
+        .order("date", { ascending: false })
+        .order("created_at", { ascending: false }),
+      effectiveFilters,
+      searchContext,
+    );
+
+    if (amountFilteredSaleIds) {
+      query = query.in("sale_id", amountFilteredSaleIds);
+    }
+
+    const { data, error } = await query.range(from, from + 999);
+    if (error) throw new Error(error.message);
+    if (!data || data.length === 0) break;
+
+    rows.push(...(data as unknown as ChargebackExportRow[]));
+    if (data.length < 1000) break;
+  }
+
+  return rows;
 }
 
 async function fetchChargebackStatsRpc(

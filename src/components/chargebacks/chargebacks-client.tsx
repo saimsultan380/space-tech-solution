@@ -33,7 +33,6 @@ import {
   ShieldAlert,
   UserCheck,
   Search,
-  FileSpreadsheet,
   BarChart3,
   Check,
   ChevronDown,
@@ -41,8 +40,8 @@ import {
 import Link from "next/link";
 import { useCurrency } from "@/components/providers/currency-provider";
 import { useDebouncedUrlSearchInput } from "@/hooks/use-debounced-url-search-input";
-import { downloadTableXlsx } from "@/lib/table-export";
 import { ChargebackCaseDialog } from "./chargeback-case-dialog";
+import { ChargebacksExportDropdown } from "./chargebacks-export-dropdown";
 import { BarChart, Bar, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, PieChart, Pie, Cell } from "recharts";
 import { DropdownRangeDatePicker, toDateRangeFromFilters, toFilterDates } from "@/components/ui/dropdown-range-date-picker";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -141,7 +140,7 @@ export function ChargebacksClient({ chargebacksResponse, userRole, assignees }: 
     });
   };
 
-  const { inputRef, inputValue: searchInput, onInputChange } = useDebouncedUrlSearchInput(searchParams, updateFilters);
+  const { inputRef, inputValue: searchInput, onInputChange, urlValue: urlSearch } = useDebouncedUrlSearchInput(searchParams, updateFilters);
   const statusFilter = searchParams.get("status") || "all";
   const selectedStatusFilters = statusFilter === "all" ? [] : statusFilter.split(",").filter(Boolean);
   const assignedToFilter = searchParams.get("assigned_to") || "all";
@@ -417,44 +416,24 @@ export function ChargebacksClient({ chargebacksResponse, userRole, assignees }: 
             <CardTitle className="text-sm text-muted-foreground">
               {count} chargeback{count !== 1 ? "s" : ""}
             </CardTitle>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={chargebacks.length === 0}
-              onClick={() =>
-                void downloadTableXlsx(
-                  [
-                    "Customer",
-                    "Company",
-                    "Type",
-                    "Amount",
-                    "Agent",
-                    "Sale Date",
-                    "Assigned to",
-                    "Chargeback Date",
-                    "Reason",
-                    "Status",
-                  ],
-                  chargebacks.map((cb) => [
-                    cb.sale?.customer_name || "N/A",
-                    cb.sale?.company_name || "N/A",
-                    cb.sale?.sale_type ? `${cb.sale.sale_type} ${cb.sale.subtype ? `(${cb.sale.subtype})` : ""}` : "N/A",
-                    cb.sale?.charged_amount != null ? formatCurrency(Number(cb.sale.charged_amount), currency) : "N/A",
-                    cb.sale?.agent?.full_name || "N/A",
-                    cb.sale?.created_at ? formatDate(cb.sale.created_at) : "N/A",
-                    cb.assignee?.full_name || "—",
-                    cb.date ? formatDate(cb.date) : "N/A",
-                    cb.reason,
-                    cb.status,
-                  ]),
-                  "chargebacks",
-                )
-              }
-            >
-              <FileSpreadsheet className="h-4 w-4 shrink-0" />
-              Export
-            </Button>
+            <ChargebacksExportDropdown
+              filters={{
+                q: urlSearch,
+                status: statusFilter,
+                assigned_to: assignedToFilter,
+                from_date: fromDateFilter,
+                to_date: toDateFilter,
+                min_amount:
+                  minAmountFilter && Number.isFinite(Number(minAmountFilter))
+                    ? Number(minAmountFilter)
+                    : undefined,
+                max_amount:
+                  maxAmountFilter && Number.isFinite(Number(maxAmountFilter))
+                    ? Number(maxAmountFilter)
+                    : undefined,
+              }}
+              currency={currency}
+            />
           </div>
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-12">
             <div className="relative sm:col-span-9">
