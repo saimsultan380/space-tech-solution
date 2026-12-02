@@ -538,7 +538,7 @@ export function DailyProcessorActivity({
   currentUserId,
 }: DailyProcessorActivityProps) {
   const [filter, setFilter] = useState<NoteTimeFilter>(() => createDefaultShiftFilter());
-  const [showFilterSettings, setShowFilterSettings] = useState(false);
+  const [showFilterSettings, setShowFilterSettings] = useState(true);
   const [showTimestamps, setShowTimestamps] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
   const [openProcessor, setOpenProcessor] = useState<ProcessorDailyStat | null>(null);

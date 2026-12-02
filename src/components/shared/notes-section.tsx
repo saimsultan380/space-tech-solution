@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -8,7 +8,6 @@ import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/loading";
 import { createNote, toggleNoteImportance, deleteNote } from "@/lib/actions/notes";
 import { ROLE_HINT_LABELS } from "@/lib/constants";
-import { formatDateTime } from "@/lib/utils";
 import type { UserRole } from "@/lib/types";
 import {
   MessageSquare,
@@ -18,7 +17,18 @@ import {
   Trash2,
   AlertCircle,
   Filter,
+  Clock,
 } from "@/components/ui/icons";
+import {
+  addDaysToIsoDate,
+  createDefaultShiftFilter,
+  formatNoteDateTimePkt,
+  getActiveShiftDatePkt,
+  isIsoInNoteWindow,
+  type NoteTimeFilter,
+} from "@/lib/note-time-filter";
+
+const SHOW_TIMESTAMPS_KEY = "crm_notes_show_timestamps";
 
 interface Note {
   id: string;
@@ -42,6 +52,29 @@ export function NotesSection({ notes, saleId, customerId }: NotesSectionProps) {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [showImportantOnly, setShowImportantOnly] = useState(false);
+  const [showTimestamps, setShowTimestamps] = useState(true);
+  const [timeFilter, setTimeFilter] = useState<NoteTimeFilter>(() => ({
+    ...createDefaultShiftFilter(),
+    mode: "all",
+  }));
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SHOW_TIMESTAMPS_KEY);
+      if (saved === "false") setShowTimestamps(false);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleToggleTimestamps = (next: boolean) => {
+    setShowTimestamps(next);
+    try {
+      window.localStorage.setItem(SHOW_TIMESTAMPS_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,9 +117,13 @@ export function NotesSection({ notes, saleId, customerId }: NotesSectionProps) {
   };
 
   const importantCount = notes.filter((n) => n.is_important).length;
-  const filteredNotes = showImportantOnly
-    ? notes.filter((n) => n.is_important)
-    : notes;
+  const filteredNotes = notes.filter((n) => {
+    if (showImportantOnly && !n.is_important) return false;
+    if (timeFilter.mode !== "all" && !isIsoInNoteWindow(n.created_at, timeFilter)) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <Card>
@@ -119,6 +156,92 @@ export function NotesSection({ notes, saleId, customerId }: NotesSectionProps) {
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {notes.length > 0 && (
+          <div className="rounded-lg border border-border/80 bg-muted/20 p-2.5 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setTimeFilter((prev) => ({ ...prev, mode: "all" }))}
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium border ${
+                    timeFilter.mode === "all"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTimeFilter(createDefaultShiftFilter())}
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium border ${
+                    timeFilter.mode === "shift"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Shift (8PM–5AM PKT)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTimeFilter((prev) => ({
+                      ...prev,
+                      mode: "custom",
+                      fromDate: prev.fromDate || getActiveShiftDatePkt(),
+                      toDate: prev.toDate || addDaysToIsoDate(getActiveShiftDatePkt(), 1),
+                    }))
+                  }
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium border ${
+                    timeFilter.mode === "custom"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Custom Time
+                </button>
+              </div>
+              <label className="inline-flex items-center gap-1 cursor-pointer select-none text-[11px] font-medium text-foreground">
+                <input
+                  type="checkbox"
+                  checked={showTimestamps}
+                  onChange={(e) => handleToggleTimestamps(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-border accent-primary"
+                />
+                <span>Timestamps (PKT)</span>
+              </label>
+            </div>
+            {timeFilter.mode === "custom" && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border/50">
+                <input
+                  type="date"
+                  value={timeFilter.fromDate}
+                  onChange={(e) => setTimeFilter((prev) => ({ ...prev, fromDate: e.target.value }))}
+                  className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                />
+                <input
+                  type="time"
+                  value={timeFilter.fromTime}
+                  onChange={(e) => setTimeFilter((prev) => ({ ...prev, fromTime: e.target.value }))}
+                  className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                />
+                <span className="text-muted-foreground">to</span>
+                <input
+                  type="date"
+                  value={timeFilter.toDate}
+                  onChange={(e) => setTimeFilter((prev) => ({ ...prev, toDate: e.target.value }))}
+                  className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                />
+                <input
+                  type="time"
+                  value={timeFilter.toTime}
+                  onChange={(e) => setTimeFilter((prev) => ({ ...prev, toTime: e.target.value }))}
+                  className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                />
+              </div>
+            )}
+          </div>
+        )}
         {showForm && (
           <form onSubmit={handleSubmit} className="space-y-3 rounded-xl border border-border/60 bg-muted/20 p-4">
             <Textarea
@@ -197,9 +320,12 @@ export function NotesSection({ notes, saleId, customerId }: NotesSectionProps) {
                       <AlertCircle className="mr-1 h-3 w-3" /> Important
                     </Badge>
                   )}
-                  <span className="text-xs text-muted-foreground sm:ml-1">
-                    {formatDateTime(note.created_at)} PKT
-                  </span>
+                  {showTimestamps && (
+                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground sm:ml-1">
+                      <Clock className="h-3 w-3 text-primary" />
+                      {formatNoteDateTimePkt(note.created_at, true)}
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-1 self-end sm:self-auto">
                   <button

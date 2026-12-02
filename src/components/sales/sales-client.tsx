@@ -165,7 +165,7 @@ function SalesRawDataPopover({ sale }: { sale: Sale }) {
   const attachInputRef = useRef<HTMLInputElement>(null);
 
   // Notes time filter & timestamp setting
-  const [showNoteFilter, setShowNoteFilter] = useState(false);
+  const [showNoteFilter, setShowNoteFilter] = useState(true);
   const [showTimestamps, setShowTimestamps] = useState(true);
   const [noteTimeFilter, setNoteTimeFilter] = useState<NoteTimeFilter>(() => ({
     ...createDefaultShiftFilter(),

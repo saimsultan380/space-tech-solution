@@ -9,6 +9,9 @@ import {
   Pin,
   X,
   Loader2,
+  Clock,
+  Filter,
+  Moon,
 } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,7 +25,19 @@ import {
   deletePersonalNote,
   togglePinNote,
 } from "@/lib/actions/personal-notes";
-import { formatDistanceToNow } from "date-fns";
+import {
+  addDaysToIsoDate,
+  createDefaultShiftFilter,
+  createShiftFilterForDate,
+  formatNoteDateTimePkt,
+  getActiveShiftDatePkt,
+  getPktNowParts,
+  isIsoInNoteWindow,
+  resolveNoteWindowUtc,
+  type NoteTimeFilter,
+} from "@/lib/note-time-filter";
+
+const SHOW_TIMESTAMPS_KEY = "crm_notes_show_timestamps";
 
 const COLORS = [
   { value: "gray", className: "bg-slate-400" },
@@ -42,10 +57,38 @@ export function NotepadClient() {
   const [notes, setNotes] = useState<PersonalNote[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [showPinnedOnly, setShowPinnedOnly] = useState(false);
+  const [timeFilter, setTimeFilter] = useState<NoteTimeFilter>(() => ({
+    ...createDefaultShiftFilter(),
+    mode: "all",
+  }));
+  const [showTimestamps, setShowTimestamps] = useState(true);
+  const [pktNow, setPktNow] = useState(() => getPktNowParts().formattedTime);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SHOW_TIMESTAMPS_KEY);
+      if (saved === "false") setShowTimestamps(false);
+    } catch {
+      // ignore storage errors
+    }
+    const timer = window.setInterval(() => {
+      setPktNow(getPktNowParts().formattedTime);
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const handleToggleTimestamps = (next: boolean) => {
+    setShowTimestamps(next);
+    try {
+      window.localStorage.setItem(SHOW_TIMESTAMPS_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
@@ -67,13 +110,19 @@ export function NotepadClient() {
     const q = searchQuery.trim().toLowerCase();
     return notes.filter((note) => {
       if (showPinnedOnly && !note.pinned) return false;
+      if (timeFilter.mode !== "all") {
+        const noteTs = note.updated_at || note.created_at;
+        if (!isIsoInNoteWindow(noteTs, timeFilter)) return false;
+      }
       if (!q) return true;
       return (
         (note.title?.toLowerCase().includes(q) ?? false) ||
         note.content.toLowerCase().includes(q)
       );
     });
-  }, [notes, searchQuery, showPinnedOnly]);
+  }, [notes, searchQuery, showPinnedOnly, timeFilter]);
+
+  const resolvedWindow = resolveNoteWindowUtc(timeFilter);
 
   const selectedNote = selectedId
     ? notes.find((note) => note.id === selectedId) ?? null
@@ -165,8 +214,16 @@ export function NotepadClient() {
     <div className="flex h-[calc(100vh-7rem)] min-h-[520px] flex-col gap-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-foreground sm:text-2xl">Notepad</h1>
-          <p className="text-sm text-muted-foreground">Private notes for yourself only.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-semibold text-foreground sm:text-2xl">Notepad</h1>
+            <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+              <Clock className="h-3 w-3 text-primary" />
+              {pktNow} PKT
+            </span>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Private notes for yourself · Shift hours 8:00 PM – 5:00 AM PKT
+          </p>
         </div>
         <Button onClick={startNewNote} className="h-10 shrink-0">
           <Plus className="mr-2 h-4 w-4" />
@@ -174,10 +231,10 @@ export function NotepadClient() {
         </Button>
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
         {/* Note list */}
         <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-card">
-          <div className="space-y-3 border-b border-border p-3">
+          <div className="space-y-2.5 border-b border-border p-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -187,12 +244,12 @@ export function NotepadClient() {
                 className="h-10 pl-9"
               />
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
                 onClick={() => setShowPinnedOnly(false)}
                 className={cn(
-                  "h-8 rounded-md px-3 text-xs font-medium transition-colors",
+                  "h-7 rounded-md px-2.5 text-xs font-medium transition-colors",
                   !showPinnedOnly
                     ? "bg-primary text-primary-foreground"
                     : "bg-muted text-muted-foreground hover:text-foreground",
@@ -204,7 +261,7 @@ export function NotepadClient() {
                 type="button"
                 onClick={() => setShowPinnedOnly(true)}
                 className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors",
+                  "inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-colors",
                   showPinnedOnly
                     ? "bg-primary text-primary-foreground"
                     : "bg-muted text-muted-foreground hover:text-foreground",
@@ -213,6 +270,158 @@ export function NotepadClient() {
                 <Pin className="h-3 w-3" />
                 Pinned
               </button>
+            </div>
+
+            {/* Date & Time Filter (PKT Shift 8 PM - 5 AM + Custom) & Timestamp Setting */}
+            <div className="rounded-md border border-border/80 bg-muted/20 p-2 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-foreground">
+                  <Filter className="h-3 w-3 text-primary" />
+                  Date & Time (PKT)
+                </span>
+                <label className="inline-flex items-center gap-1 cursor-pointer select-none text-[11px] font-medium text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={showTimestamps}
+                    onChange={(e) => handleToggleTimestamps(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-border accent-primary"
+                  />
+                  <span>Timestamps (PKT)</span>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => setTimeFilter((prev) => ({ ...prev, mode: "all" }))}
+                  className={cn(
+                    "rounded px-2 py-0.5 text-[11px] font-medium border transition-colors",
+                    timeFilter.mode === "all"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  All Time
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTimeFilter(createDefaultShiftFilter())}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium border transition-colors",
+                    timeFilter.mode === "shift"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Moon className="h-2.5 w-2.5" />
+                  Shift (8PM–5AM)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTimeFilter((prev) => ({
+                      ...prev,
+                      mode: "custom",
+                      fromDate: prev.fromDate || getActiveShiftDatePkt(),
+                      toDate: prev.toDate || addDaysToIsoDate(getActiveShiftDatePkt(), 1),
+                    }))
+                  }
+                  className={cn(
+                    "rounded px-2 py-0.5 text-[11px] font-medium border transition-colors",
+                    timeFilter.mode === "custom"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  Custom Time
+                </button>
+              </div>
+
+              {timeFilter.mode === "shift" && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border/50">
+                  <button
+                    type="button"
+                    onClick={() => setTimeFilter(createDefaultShiftFilter())}
+                    className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium hover:bg-muted"
+                  >
+                    Current
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTimeFilter(
+                        createShiftFilterForDate(addDaysToIsoDate(getActiveShiftDatePkt(), -1)),
+                      )
+                    }
+                    className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium hover:bg-muted"
+                  >
+                    Prev
+                  </button>
+                  <input
+                    type="date"
+                    value={timeFilter.shiftDate}
+                    onChange={(e) => {
+                      if (e.target.value) setTimeFilter(createShiftFilterForDate(e.target.value));
+                    }}
+                    className="flex-1 min-w-0 rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                  />
+                </div>
+              )}
+
+              {timeFilter.mode === "custom" && (
+                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-border/50">
+                  <div>
+                    <span className="block text-[9px] uppercase font-semibold text-muted-foreground">From Date</span>
+                    <input
+                      type="date"
+                      value={timeFilter.fromDate}
+                      onChange={(e) =>
+                        setTimeFilter((prev) => ({ ...prev, fromDate: e.target.value }))
+                      }
+                      className="w-full rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                    />
+                  </div>
+                  <div>
+                    <span className="block text-[9px] uppercase font-semibold text-muted-foreground">From Time</span>
+                    <input
+                      type="time"
+                      value={timeFilter.fromTime}
+                      onChange={(e) =>
+                        setTimeFilter((prev) => ({ ...prev, fromTime: e.target.value }))
+                      }
+                      className="w-full rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                    />
+                  </div>
+                  <div>
+                    <span className="block text-[9px] uppercase font-semibold text-muted-foreground">To Date</span>
+                    <input
+                      type="date"
+                      value={timeFilter.toDate}
+                      onChange={(e) =>
+                        setTimeFilter((prev) => ({ ...prev, toDate: e.target.value }))
+                      }
+                      className="w-full rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                    />
+                  </div>
+                  <div>
+                    <span className="block text-[9px] uppercase font-semibold text-muted-foreground">To Time</span>
+                    <input
+                      type="time"
+                      value={timeFilter.toTime}
+                      onChange={(e) =>
+                        setTimeFilter((prev) => ({ ...prev, toTime: e.target.value }))
+                      }
+                      className="w-full rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {resolvedWindow && (
+                <p className="text-[10px] text-muted-foreground truncate">
+                  Window: <span className="font-medium text-foreground">{resolvedWindow.label}</span>
+                </p>
+              )}
             </div>
           </div>
 
@@ -226,7 +435,7 @@ export function NotepadClient() {
                 <StickyNote className="h-8 w-8 text-muted-foreground/40" />
                 <p className="text-sm font-medium text-foreground">No notes yet</p>
                 <p className="text-xs text-muted-foreground">
-                  {searchQuery || showPinnedOnly
+                  {searchQuery || showPinnedOnly || timeFilter.mode !== "all"
                     ? "Nothing matches this filter."
                     : "Create a note to get started."}
                 </p>
@@ -265,11 +474,12 @@ export function NotepadClient() {
                         <p className="line-clamp-2 pl-[18px] text-xs text-muted-foreground">
                           {previewText(note.content) || "Empty note"}
                         </p>
-                        <p className="pl-[18px] text-[11px] text-muted-foreground/80">
-                          {formatDistanceToNow(new Date(note.updated_at || note.created_at), {
-                            addSuffix: true,
-                          })}
-                        </p>
+                        {showTimestamps && (
+                          <p className="pl-[18px] text-[11px] text-muted-foreground/90 flex items-center gap-1">
+                            <Clock className="h-2.5 w-2.5 text-primary shrink-0" />
+                            {formatNoteDateTimePkt(note.updated_at || note.created_at, true)}
+                          </p>
+                        )}
                       </button>
                     </li>
                   );

@@ -204,7 +204,7 @@ function MultiNoteCard({
   const isStructuredType = type === "processing" || type === "sales";
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
-  const [showFilter, setShowFilter] = useState(false);
+  const [showFilter, setShowFilter] = useState(notes.length > 0);
   const [showTimestamps, setShowTimestamps] = useState(true);
   const [timeFilter, setTimeFilter] = useState<NoteTimeFilter>(() => ({
     ...createDefaultShiftFilter(),
