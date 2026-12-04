@@ -102,7 +102,7 @@ export async function middleware(request: NextRequest) {
       await logLoginAttempt({
         userId: user.id,
         status: "blocked_inactive",
-        ipAddress: request.ip || request.headers.get("x-forwarded-for") || null,
+        ipAddress: request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip") || null,
         userAgent: request.headers.get("user-agent") || null,
         reason: "User account is inactive",
       });
@@ -125,7 +125,7 @@ export async function middleware(request: NextRequest) {
           await logLoginAttempt({
             userId: user.id,
             status: "blocked_hours",
-            ipAddress: request.ip || request.headers.get("x-forwarded-for") || null,
+            ipAddress: request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip") || null,
             userAgent: request.headers.get("user-agent") || null,
             reason: accessCheck.reason || "Outside office hours",
           });
