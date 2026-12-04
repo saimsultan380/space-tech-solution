@@ -2,9 +2,18 @@ import { requireAuth } from "@/lib/auth";
 import { getTrashItems } from "@/lib/actions/trash";
 import { TrashClient } from "@/components/trash/trash-client";
 
-export default async function TrashPage() {
+interface TrashPageProps {
+  searchParams?: Promise<{
+    page?: string;
+  }>;
+}
+
+export default async function TrashPage(props: TrashPageProps) {
   const user = await requireAuth();
-  const trashSummary = await getTrashItems();
+  const params = await (props.searchParams || Promise.resolve({}));
+  const page = Number(params.page) || 1;
+  
+  const trashSummary = await getTrashItems(page, 20);
 
   return (
     <TrashClient

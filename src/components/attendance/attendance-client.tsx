@@ -1,6 +1,6 @@
 "use client";
 
-import { useTransition } from "react";
+import { useTransition, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import { MonthField } from "@/components/ui/date-field";
@@ -19,11 +19,13 @@ import { Pagination } from "@/components/ui/pagination";
 import { parsePageSize } from "@/lib/page-size";
 import { TableLoadingOverlay } from "@/components/ui/table-loading-overlay";
 import { TableDataExport } from "@/components/ui/table-data-export";
-import { formatDate, formatDateTime } from "@/lib/utils";
-import { ROLE_LABELS } from "@/lib/constants";
+import { formatDate, formatDateTime, cn } from "@/lib/utils";
+import { ROLE_LABELS, APP_TIMEZONE } from "@/lib/constants";
 import type { AttendanceSettings, UserRole, Leave } from "@/lib/types";
 import { Clock, CalendarDays, Users, TrendingUp, ListFilter, Bot } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
+import { DateField } from "@/components/ui/date-field";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 
@@ -112,10 +114,41 @@ export function AttendanceClient({
   const monthParam = searchParams.get("month") ?? currentMonth;
   const roleFilter = (searchParams.get("role") as UserRole | "all") || "all";
   const selectedEmployeeId = searchParams.get("user_id") || "all";
+  const startDateFilter = searchParams.get("start_date") || "";
+  const endDateFilter = searchParams.get("end_date") || "";
+  
+  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
 
   const handleMonthChange = (value: string) => {
     if (!value) return;
-    updateFilters({ month: value, daily_page: 1, monthly_page: 1 });
+    // Clear date filters when month changes
+    updateFilters({ month: value, start_date: undefined, end_date: undefined, daily_page: 1, monthly_page: 1 });
+  };
+
+  const handleDateRangeChange = (start: string, end: string) => {
+    updateFilters({ 
+      start_date: start || undefined, 
+      end_date: end || undefined, 
+      daily_page: 1 
+    });
+    setIsDatePickerOpen(false);
+  };
+
+  const clearDateFilters = () => {
+    updateFilters({ start_date: undefined, end_date: undefined, daily_page: 1 });
+  };
+  
+  const formatDateRange = () => {
+    if (!startDateFilter && !endDateFilter) return "";
+    if (startDateFilter && endDateFilter) {
+      if (startDateFilter === endDateFilter) {
+        return formatDate(startDateFilter);
+      }
+      return `${formatDate(startDateFilter)} - ${formatDate(endDateFilter)}`;
+    }
+    if (startDateFilter) return `From ${formatDate(startDateFilter)}`;
+    if (endDateFilter) return `To ${formatDate(endDateFilter)}`;
+    return "";
   };
 
   const monthStart = `${monthParam}-01`;
@@ -156,7 +189,17 @@ export function AttendanceClient({
   const allDailyRows: DailyRow[] = [
     ...attendance.map((a) => ({ ...a, isLeaveOnly: false })),
     ...leaveOnlyRows,
-  ].sort((a, b) => (b.date > a.date ? 1 : b.date < a.date ? -1 : 0));
+  ].sort((a, b) => {
+    // Sort by date descending (newest first)
+    if (b.date !== a.date) {
+      return b.date.localeCompare(a.date);
+    }
+    // If same date, sort by check_in time descending
+    if (a.check_in && b.check_in) {
+      return b.check_in.localeCompare(a.check_in);
+    }
+    return 0;
+  });
 
   const filtered = allDailyRows.filter((a) => {
     const matchesUser =
@@ -165,7 +208,17 @@ export function AttendanceClient({
       userRole !== "super_admin" ||
       roleFilter === "all" ||
       (a.user?.role as UserRole | undefined) === roleFilter;
-    return matchesUser && matchesRole;
+    
+    // Date range filter
+    let matchesDateRange = true;
+    if (startDateFilter && a.date < startDateFilter) {
+      matchesDateRange = false;
+    }
+    if (endDateFilter && a.date > endDateFilter) {
+      matchesDateRange = false;
+    }
+    
+    return matchesUser && matchesRole && matchesDateRange;
   });
   const dailyPage = Math.max(
     1,
@@ -253,11 +306,30 @@ export function AttendanceClient({
       return { label: "Absent", variant: "destructive" as const };
     }
 
-    const checkInTime = new Date(record.check_in);
-    const checkInMinutes = checkInTime.getHours() * 60 + checkInTime.getMinutes();
+    // Extract time in the app's timezone (same as what formatDateTime displays)
+    const checkInDate = new Date(record.check_in);
+    
+    try {
+      const dtf = new Intl.DateTimeFormat("en-US", {
+        timeZone: APP_TIMEZONE,
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      });
+      const parts = dtf.formatToParts(checkInDate);
+      const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "0");
+      const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
+      const checkInMinutes = hour * 60 + minute;
 
-    if (checkInMinutes > lateAfterMinutes) {
-      return { label: "Late", variant: "warning" as const };
+      if (checkInMinutes > lateAfterMinutes) {
+        return { label: "Late", variant: "warning" as const };
+      }
+    } catch {
+      // Fallback to local time if timezone parsing fails
+      const checkInMinutes = checkInDate.getHours() * 60 + checkInDate.getMinutes();
+      if (checkInMinutes > lateAfterMinutes) {
+        return { label: "Late", variant: "warning" as const };
+      }
     }
 
     return { label: "On Time", variant: "success" as const };
@@ -566,6 +638,73 @@ export function AttendanceClient({
                     className="h-10 w-[190px]"
                   />
                 </div>
+                
+                {/* Date Range Filter - Single Field */}
+                <Popover open={isDatePickerOpen} onOpenChange={setIsDatePickerOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className={cn(
+                        "h-10 w-[280px] justify-start text-left font-normal",
+                        !startDateFilter && !endDateFilter && "text-muted-foreground"
+                      )}
+                    >
+                      <CalendarDays className="mr-2 h-4 w-4" />
+                      {formatDateRange() || "Select date range"}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-4" align="start">
+                    <div className="space-y-3">
+                      <div className="text-sm font-medium">Select Date Range</div>
+                      <div className="space-y-2">
+                        <DateField
+                          label="From Date"
+                          value={startDateFilter}
+                          onChange={(value) => {
+                            updateFilters({ start_date: value || undefined });
+                          }}
+                          className="h-10"
+                        />
+                        <DateField
+                          label="To Date"
+                          value={endDateFilter}
+                          onChange={(value) => {
+                            updateFilters({ end_date: value || undefined });
+                          }}
+                          min={startDateFilter}
+                          className="h-10"
+                        />
+                      </div>
+                      <div className="flex gap-2 pt-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            if (startDateFilter || endDateFilter) {
+                              handleDateRangeChange(startDateFilter, endDateFilter);
+                            }
+                          }}
+                          disabled={!startDateFilter && !endDateFilter}
+                        >
+                          Apply
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            clearDateFilters();
+                            setIsDatePickerOpen(false);
+                          }}
+                        >
+                          Clear
+                        </Button>
+                      </div>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+                
                 <div className="ml-auto flex flex-wrap items-center gap-3">
                   <CardTitle className="text-sm text-muted-foreground">
                     {filtered.length} record{filtered.length !== 1 ? "s" : ""}
@@ -574,10 +713,10 @@ export function AttendanceClient({
                     filenameBase={`attendance-daily-${monthParam}`}
                     headers={[
                       "Sr#",
-                      "Employee",
-                      "Role",
                       "Date",
                       "Day",
+                      "Employee",
+                      "Role",
                       "Status",
                       "Check In",
                       "Check Out",
@@ -590,10 +729,10 @@ export function AttendanceClient({
                       const lateStatus = getLateStatus(record);
                       return [
                         String(index + 1),
-                        record.user?.full_name || "N/A",
-                        ROLE_LABELS[record.user?.role || ""] || "N/A",
                         formatDate(record.date),
                         getDayName(record.date),
+                        record.user?.full_name || "N/A",
+                        ROLE_LABELS[record.user?.role || ""] || "N/A",
                         status.label,
                         leaveOnly ? "-" : formatDateTime(record.check_in),
                         leaveOnly
@@ -624,6 +763,7 @@ export function AttendanceClient({
                       <TableHead className="w-[60px]">Sr#</TableHead>
                       <TableHead>Date</TableHead>
                       <TableHead>Day</TableHead>
+                      <TableHead>Employee</TableHead>
                       <TableHead>Role</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Check In</TableHead>
@@ -642,20 +782,23 @@ export function AttendanceClient({
                       return (
                         <TableRow key={record.id}>
                           <TableCell className="font-medium">{globalIndex}</TableCell>
-                          <TableCell>{formatDate(record.date)}</TableCell>
-                          <TableCell>{getDayName(record.date)}</TableCell>
+                          <TableCell className="whitespace-nowrap">{formatDate(record.date)}</TableCell>
+                          <TableCell className="whitespace-nowrap">{getDayName(record.date)}</TableCell>
+                          <TableCell className="font-medium">
+                            {record.user?.full_name || "Unknown"}
+                          </TableCell>
                           <TableCell>
-                            <Badge variant="secondary">
+                            <Badge variant="secondary" className="whitespace-nowrap">
                               {ROLE_LABELS[record.user?.role || ""] || "N/A"}
                             </Badge>
                           </TableCell>
                           <TableCell>
                             <Badge variant={status.variant}>{status.label}</Badge>
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="whitespace-nowrap">
                             {leaveOnly ? "-" : formatDateTime(record.check_in)}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="whitespace-nowrap">
                             {leaveOnly
                               ? "-"
                               : record.check_out
@@ -688,6 +831,30 @@ export function AttendanceClient({
                 pageSize={dailyPageSize}
                 pageParam="daily_page"
               />
+              
+              {/* Show accumulated hours summary when filtering by employee */}
+              {selectedEmployeeId !== "all" && selectedEmployeeSummary && (
+                <div className="mt-4 rounded-lg border bg-muted/50 p-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-muted-foreground">
+                        Monthly Total for {selectedEmployeeSummary.name}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Based on {selectedEmployeeSummary.daysPresent} days present
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-2xl font-bold">
+                        {selectedEmployeeSummary.totalHours}h
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Avg: {selectedEmployeeSummary.avgHoursPerDay}h/day
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -756,7 +923,7 @@ export function AttendanceClient({
                       <TableRow key={emp.userId}>
                         <TableCell className="font-medium">{emp.name}</TableCell>
                         <TableCell>
-                          <Badge variant="secondary">{ROLE_LABELS[emp.role] || emp.role}</Badge>
+                          <Badge variant="secondary" className="whitespace-nowrap">{ROLE_LABELS[emp.role] || emp.role}</Badge>
                         </TableCell>
                         <TableCell>{emp.daysPresent}</TableCell>
                         <TableCell>

@@ -44,13 +44,15 @@ export const getAttendanceSettings = unstable_cache(
       late_after_12h: string;
       shift_end_12h: string;
       checkout_latest_12h: string;
+      dashboard_login_start_12h?: string;
+      dashboard_login_end_12h?: string;
     }
   > => {
     const supabase = createAdminClient();
 
     const { data, error } = await supabase
       .from("attendance_settings")
-      .select("id, shift_start_time, late_after_time, shift_end_time, checkout_latest_time, checkout_grace_minutes, allow_early_checkout, early_checkout_minutes, notify_after_minutes, auto_leave_after_minutes, auto_leave_enabled, auto_leave_type, created_at, updated_at")
+      .select("*")
       .eq("id", 1)
       .single();
 
@@ -71,6 +73,9 @@ export const getAttendanceSettings = unstable_cache(
       auto_leave_after_minutes: 240,
       auto_leave_enabled: true,
       auto_leave_type: "casual",
+      dashboard_login_start_time: "09:00:00",
+      dashboard_login_end_time: "18:00:00",
+      enforce_office_hours: false,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -81,6 +86,8 @@ export const getAttendanceSettings = unstable_cache(
       late_after_12h: format12Hour(settings.late_after_time),
       shift_end_12h: format12Hour(settings.shift_end_time),
       checkout_latest_12h: format12Hour(settings.checkout_latest_time),
+      dashboard_login_start_12h: settings.dashboard_login_start_time ? format12Hour(settings.dashboard_login_start_time) : undefined,
+      dashboard_login_end_12h: settings.dashboard_login_end_time ? format12Hour(settings.dashboard_login_end_time) : undefined,
     } as any;
   },
   ["attendance-settings"],
@@ -104,6 +111,10 @@ export async function updateAttendanceSettings(input: {
   checkout_grace_minutes?: number;
   allow_early_checkout?: boolean;
   early_checkout_minutes?: number;
+  // Office Hours fields
+  dashboard_login_start_time?: string;
+  dashboard_login_end_time?: string;
+  enforce_office_hours?: boolean;
 }) {
   await requireRole(["super_admin"]);
   const supabase = await createClient();
@@ -189,6 +200,17 @@ export async function updateAttendanceSettings(input: {
   }
   if (input.auto_leave_type !== undefined) {
     updateData.auto_leave_type = input.auto_leave_type;
+  }
+  
+  // Office Hours settings
+  if (input.dashboard_login_start_time !== undefined) {
+    updateData.dashboard_login_start_time = normalizeTime(input.dashboard_login_start_time);
+  }
+  if (input.dashboard_login_end_time !== undefined) {
+    updateData.dashboard_login_end_time = normalizeTime(input.dashboard_login_end_time);
+  }
+  if (input.enforce_office_hours !== undefined) {
+    updateData.enforce_office_hours = input.enforce_office_hours;
   }
 
   const { error } = await supabase

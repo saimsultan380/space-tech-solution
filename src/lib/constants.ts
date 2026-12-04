@@ -154,6 +154,7 @@ export const NAV_ITEMS = {
     { href: "/dashboard/chargebacks", label: "Chargebacks", icon: "AlertTriangle" },
     { href: "/dashboard/attendance", label: "Attendance", icon: "Clock" },
     { href: "/dashboard/leaves", label: "Leaves", icon: "CalendarDays" },
+    { href: "/dashboard/login-logs", label: "Login Logs", icon: "Activity" },
     { href: "/dashboard/reports", label: "Reports", icon: "BarChart3" },
     { href: "/dashboard/call-log", label: "Call Log", icon: "PhoneCall" },
     { href: "/dashboard/trash", label: "Recycle Bin", icon: "Trash2" },

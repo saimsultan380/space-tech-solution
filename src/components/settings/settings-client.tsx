@@ -35,7 +35,9 @@ import {
   Palette,
   PhoneCall,
   Building2,
+  Scan,
 } from "@/components/ui/icons";
+import { FaceRegistration } from "@/components/face-auth/face-registration";
 
 interface SettingsClientProps {
   user: AppUser;
@@ -400,54 +402,50 @@ export function SettingsClient({ user, manageableUsers, attendanceSettings, comp
       </div>
 
       <Tabs defaultValue="profile">
-        <TabsList className="h-auto min-h-11 w-full flex-wrap justify-start gap-2 overflow-visible bg-transparent p-0 sm:min-h-10">
-          <TabsTrigger value="profile">
+        <TabsList className="h-auto w-full flex-wrap justify-start gap-1.5 bg-transparent p-0">
+          <TabsTrigger value="profile" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
             <User className="mr-1.5 h-4 w-4" />
             Profile
           </TabsTrigger>
-          <TabsTrigger value="preferences">
+          <TabsTrigger value="preferences" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
             <Globe2 className="mr-1.5 h-4 w-4" />
             Preferences
           </TabsTrigger>
-          <TabsTrigger value="security">
+          <TabsTrigger value="security" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
             <Lock className="mr-1.5 h-4 w-4" />
             Security
           </TabsTrigger>
+          <TabsTrigger value="face-auth" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+            <Scan className="mr-1.5 h-4 w-4" />
+            Face Auth
+          </TabsTrigger>
           {user.role === "super_admin" && (
-            <TabsTrigger value="merchants">
-              <Building2 className="mr-1.5 h-4 w-4" />
-              Merchant Names
-            </TabsTrigger>
-          )}
-          {user.role === "super_admin" && (
-            <TabsTrigger value="call-setup">
-              <PhoneCall className="mr-1.5 h-4 w-4" />
-              Call Setup
-            </TabsTrigger>
-          )}
-          {user.role === "super_admin" && (
-            <TabsTrigger value="attendance">
-              <Clock3 className="mr-1.5 h-4 w-4" />
-              Attendance Timing
-            </TabsTrigger>
-          )}
-          {user.role === "super_admin" && (
-            <TabsTrigger value="branding">
-              <ImageIcon className="mr-1.5 h-4 w-4" />
-              Branding
-            </TabsTrigger>
-          )}
-          {user.role === "super_admin" && (
-            <TabsTrigger value="appearance">
-              <Palette className="mr-1.5 h-4 w-4" />
-              Appearance
-            </TabsTrigger>
-          )}
-          {user.role === "super_admin" && (
-            <TabsTrigger value="sidebar">
-              <PanelLeft className="mr-1.5 h-4 w-4" />
-              Sidebar Access
-            </TabsTrigger>
+            <>
+              <TabsTrigger value="merchants" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+                <Building2 className="mr-1.5 h-4 w-4" />
+                Merchants
+              </TabsTrigger>
+              <TabsTrigger value="call-setup" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+                <PhoneCall className="mr-1.5 h-4 w-4" />
+                Call Setup
+              </TabsTrigger>
+              <TabsTrigger value="attendance" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+                <Clock3 className="mr-1.5 h-4 w-4" />
+                Attendance
+              </TabsTrigger>
+              <TabsTrigger value="branding" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+                <ImageIcon className="mr-1.5 h-4 w-4" />
+                Branding
+              </TabsTrigger>
+              <TabsTrigger value="appearance" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+                <Palette className="mr-1.5 h-4 w-4" />
+                Appearance
+              </TabsTrigger>
+              <TabsTrigger value="sidebar" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+                <PanelLeft className="mr-1.5 h-4 w-4" />
+                Sidebar
+              </TabsTrigger>
+            </>
           )}
         </TabsList>
 
@@ -660,6 +658,10 @@ export function SettingsClient({ user, manageableUsers, attendanceSettings, comp
               </form>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="face-auth" className="mt-4">
+          <FaceRegistration userId={user.id} />
         </TabsContent>
 
         {user.role === "super_admin" && (

@@ -2,7 +2,7 @@
 
 import { useState, useTransition, useMemo } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   TrashSummary,
   TrashNote,
@@ -29,6 +29,8 @@ import {
   ExternalLink,
   Loader2,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
 } from "@/components/ui/icons";
 import { parseBillCheckNote } from "@/lib/bill-check-note";
 import { formatCurrency } from "@/lib/utils";
@@ -58,6 +60,8 @@ function formatPktTime(iso: string) {
 
 export function TrashClient({ initialData, userRole, userId }: TrashClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const currentPage = Number(searchParams.get("page")) || 1;
   const [data, setData] = useState<TrashSummary>(initialData);
   const [activeTab, setActiveTab] = useState<"all" | "notes" | "sales">("all");
   const [search, setSearch] = useState("");
@@ -234,38 +238,93 @@ export function TrashClient({ initialData, userRole, userId }: TrashClientProps)
       ? filteredSales.length
       : filteredNotes.length + filteredSales.length;
 
+  const handlePageChange = (newPage: number) => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("page", newPage.toString());
+    router.push(`/dashboard/trash?${params.toString()}`);
+  };
+
+  const { totalPages, totalNotes, totalSales } = data.pagination;
+
   return (
     <div className="space-y-6 p-4 sm:p-6 lg:p-8">
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400">
-              <Trash2 className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-foreground">
-                Recycle Bin / Trash
-              </h1>
-              <p className="text-xs text-muted-foreground">
-                Deleted notes and sales are safely held here and can be restored at any time.
-              </p>
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h1 className="text-2xl font-bold tracking-tight text-foreground">
+                  Recycle Bin
+                </h1>
+                <p className="text-xs text-muted-foreground">
+                  Deleted notes and sales are safely held here and can be restored at any time.
+                </p>
+              </div>
             </div>
           </div>
+
+          {isSuperAdmin && data.counts.total > 0 && (
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={handleEmptyTrash}
+              disabled={isPending}
+              className="gap-1.5"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Empty Bin
+            </Button>
+          )}
         </div>
 
-        {isSuperAdmin && data.counts.total > 0 && (
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={handleEmptyTrash}
-            disabled={isPending}
-            className="gap-1.5 shadow-xs"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Empty Recycle Bin
-          </Button>
-        )}
+        {/* Stats Cards */}
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground">Total Items</p>
+                  <p className="mt-1 text-2xl font-bold">{totalNotes + totalSales}</p>
+                </div>
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted">
+                  <Trash2 className="h-5 w-5 text-muted-foreground" />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground">Deleted Notes</p>
+                  <p className="mt-1 text-2xl font-bold">{totalNotes}</p>
+                </div>
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10">
+                  <FileText className="h-5 w-5 text-primary" />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground">Deleted Sales</p>
+                  <p className="mt-1 text-2xl font-bold">{totalSales}</p>
+                </div>
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-success/10">
+                  <TrendingUp className="h-5 w-5 text-success" />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       </div>
 
       {/* Alerts */}
@@ -621,6 +680,69 @@ export function TrashClient({ initialData, userRole, userId }: TrashClientProps)
             </div>
           )}
         </div>
+      )}
+
+      {/* Pagination Controls */}
+      {totalPages > 1 && (
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+              <p className="text-xs text-muted-foreground">
+                Page {currentPage} of {totalPages} · {totalNotes + totalSales} total items ({totalNotes} notes, {totalSales} sales)
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handlePageChange(currentPage - 1)}
+                  disabled={currentPage === 1}
+                  className="gap-1"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Previous
+                </Button>
+                
+                <div className="flex items-center gap-1">
+                  {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                    let pageNum;
+                    if (totalPages <= 5) {
+                      pageNum = i + 1;
+                    } else if (currentPage <= 3) {
+                      pageNum = i + 1;
+                    } else if (currentPage >= totalPages - 2) {
+                      pageNum = totalPages - 4 + i;
+                    } else {
+                      pageNum = currentPage - 2 + i;
+                    }
+
+                    return (
+                      <Button
+                        key={pageNum}
+                        variant={currentPage === pageNum ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => handlePageChange(pageNum)}
+                        className="h-8 w-8 p-0"
+                      >
+                        {pageNum}
+                      </Button>
+                    );
+                  })}
+                </div>
+
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handlePageChange(currentPage + 1)}
+                  disabled={currentPage === totalPages}
+                  className="gap-1"
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
       )}
     </div>
   );

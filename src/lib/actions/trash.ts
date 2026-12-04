@@ -51,34 +51,47 @@ export interface TrashSummary {
     sales: number;
     total: number;
   };
+  pagination: {
+    page: number;
+    limit: number;
+    totalNotes: number;
+    totalSales: number;
+    totalPages: number;
+  };
 }
 
-export async function getTrashItems(): Promise<TrashSummary> {
+export async function getTrashItems(
+  page: number = 1,
+  limit: number = 20
+): Promise<TrashSummary> {
   const user = await requireAuth();
   const supabase = await createClient();
 
   const isSuperAdmin = user.role === "super_admin";
+  const offset = (page - 1) * limit;
 
   let notesQuery = supabase
     .from("notes")
     .select(
       `id, content, type, sale_id, customer_id, user_id, created_at, deleted_at, deleted_by,
        user:users!user_id(id, full_name, role),
-       deleter:users!deleted_by(id, full_name)`
+       deleter:users!deleted_by(id, full_name)`,
+      { count: "exact" }
     )
     .not("deleted_at", "is", null)
     .order("deleted_at", { ascending: false })
-    .limit(200);
+    .range(offset, offset + limit - 1);
 
   let salesQuery = supabase
     .from("sales")
     .select(
       `id, customer_name, customer_phone, company_name, amount, sale_type, subtype, sale_date, created_at, deleted_at, agent_id,
-       agent:users!sales_agent_id_fkey(id, full_name)`
+       agent:users!sales_agent_id_fkey(id, full_name)`,
+      { count: "exact" }
     )
     .not("deleted_at", "is", null)
     .order("deleted_at", { ascending: false })
-    .limit(200);
+    .range(offset, offset + limit - 1);
 
   // If not super admin, non-admins only see items they deleted or authored
   if (!isSuperAdmin) {
@@ -86,7 +99,7 @@ export async function getTrashItems(): Promise<TrashSummary> {
     salesQuery = salesQuery.eq("agent_id", user.id);
   }
 
-  const [{ data: rawNotes, error: notesErr }, { data: rawSales, error: salesErr }] =
+  const [{ data: rawNotes, error: notesErr, count: notesCount }, { data: rawSales, error: salesErr, count: salesCount }] =
     await Promise.all([notesQuery, salesQuery]);
 
   if (notesErr) {
@@ -125,6 +138,9 @@ export async function getTrashItems(): Promise<TrashSummary> {
     agent: Array.isArray(s.agent) ? s.agent[0] ?? null : s.agent ?? null,
   }));
 
+  const totalItems = (notesCount || 0) + (salesCount || 0);
+  const totalPages = Math.ceil(totalItems / limit);
+
   return {
     notes,
     sales,
@@ -132,6 +148,13 @@ export async function getTrashItems(): Promise<TrashSummary> {
       notes: notes.length,
       sales: sales.length,
       total: notes.length + sales.length,
+    },
+    pagination: {
+      page,
+      limit,
+      totalNotes: notesCount || 0,
+      totalSales: salesCount || 0,
+      totalPages,
     },
   };
 }

@@ -125,31 +125,22 @@ export function DashboardClient({
             Here&apos;s an overview of your business today.
           </p>
         </div>
-        <button
-          onClick={() => setShowCharts((v) => !v)}
-          className="inline-flex h-10 items-center gap-2 rounded-lg border border-primary/20 bg-primary/[0.05] px-4 text-sm font-medium text-primary hover:bg-primary/[0.1]"
-        >
-          {showCharts ? (
-            <><EyeOff className="h-4 w-4" /> Hide Charts</>
-          ) : (
-            <><Eye className="h-4 w-4" /> Show Charts</>
-          )}
-        </button>
-      </div>
-
-      <div className="rounded-xl border border-border bg-card px-4 py-3 shadow-sm">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="text-sm font-semibold text-foreground">Stats period</p>
-            <p className="text-xs text-muted-foreground">
-              Cards below show {rangeLabel}. Attendance today is unchanged.
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
           <StatsPeriodFilter
             allowAllTime
             value={statsPeriod}
             onChange={onStatsPeriodChange}
           />
+          <button
+            onClick={() => setShowCharts((v) => !v)}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-primary/20 bg-primary/[0.05] px-4 text-sm font-medium text-primary hover:bg-primary/[0.1]"
+          >
+            {showCharts ? (
+              <><EyeOff className="h-4 w-4" /> Hide Charts</>
+            ) : (
+              <><Eye className="h-4 w-4" /> Show Charts</>
+            )}
+          </button>
         </div>
       </div>
 
@@ -196,7 +187,7 @@ export function DashboardClient({
         />
       </div>
 
-      <div className={`grid gap-5 lg:grid-cols-2 ${statsRefreshing ? "opacity-60" : ""}`}>
+      <div className={`grid gap-5 lg:grid-cols-3 ${statsRefreshing ? "opacity-60" : ""}`}>
         <MetricCard
           title="Open Chargebacks"
           value={stats.openChargebacks}
@@ -219,15 +210,11 @@ export function DashboardClient({
           description={`${stats.todayOnLeave} on leave today · requests in ${rangeLabel}`}
           cardTintClass="from-amber-500/[0.12] to-yellow-500/[0.06]"
         />
+        <AttendanceWidget todayAttendance={todayAttendance} attendanceSettings={attendanceSettings} />
       </div>
 
-      <div className="grid gap-5 xl:grid-cols-3">
-        <div className="xl:col-span-1">
-          <AttendanceWidget todayAttendance={todayAttendance} attendanceSettings={attendanceSettings} />
-        </div>
-      </div>
-
-      {companySettings && (
+      {/* Only show payslips if there are any */}
+      {companySettings && recentPayslips && recentPayslips.length > 0 && (
         <PayslipDashboardCard
           payslips={recentPayslips}
           title="Latest Payslips"
@@ -254,8 +241,9 @@ export function DashboardClient({
             )}
           </div>
 
-          <div className="grid gap-5 lg:grid-cols-2">
-            <div className="rounded-xl border border-border bg-gradient-to-br from-primary/[0.08] via-card to-card p-6 shadow-sm">
+          <div className="grid gap-5 lg:grid-cols-3">
+            {/* Revenue Trend - Takes 2 columns */}
+            <div className="lg:col-span-2 rounded-xl border border-border bg-gradient-to-br from-primary/[0.08] via-card to-card p-6 shadow-sm">
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-semibold text-foreground">Revenue Trend</h3>
@@ -268,10 +256,11 @@ export function DashboardClient({
               <RevenueChart data={revenueData} />
             </div>
 
+            {/* Sales Outcomes - Takes 1 column */}
             <div className="rounded-xl border border-border bg-gradient-to-br from-violet-500/[0.08] via-card to-card p-6 shadow-sm">
               <div className="mb-4 flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-semibold text-foreground">Sales outcomes</h3>
+                  <h3 className="text-sm font-semibold text-foreground">Sales Outcomes</h3>
                   <p className="text-xs font-medium text-muted-foreground">Recorded vs rejected</p>
                 </div>
                 <div className="flex h-10 w-10 items-center justify-center rounded-md bg-primary/10">
@@ -281,7 +270,8 @@ export function DashboardClient({
               <ConversionChart recorded={stats.approvedSales} rejected={stats.rejectedSales} />
             </div>
 
-            <div className="rounded-xl border border-border bg-gradient-to-br from-sky-500/[0.08] via-card to-card p-6 shadow-sm lg:col-span-2">
+            {/* Sales per Agent - Full width */}
+            <div className="lg:col-span-3 rounded-xl border border-border bg-gradient-to-br from-sky-500/[0.08] via-card to-card p-6 shadow-sm">
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-semibold text-foreground">Sales per Agent</h3>

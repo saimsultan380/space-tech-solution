@@ -478,3 +478,53 @@ export interface PresencePayload {
   event: "sync" | "join" | "leave";
   payload: Record<string, unknown>;
 }
+
+// ============================================
+// Office Hours Security & Login Logs Types
+// ============================================
+
+export type LoginLogStatus = "success" | "blocked_hours" | "blocked_inactive" | "failed" | "logout";
+
+export interface LoginLog {
+  id: string;
+  user_id: string;
+  login_at: string;
+  status: LoginLogStatus;
+  ip_address: string | null;
+  user_agent: string | null;
+  reason: string | null;
+  metadata: Record<string, any>;
+  created_at: string;
+  user?: Pick<AppUser, "id" | "full_name" | "role" | "email">;
+}
+
+export interface TemporaryAccess {
+  id: string;
+  user_id: string;
+  granted_by: string;
+  valid_from: string;
+  valid_until: string;
+  reason: string | null;
+  used: boolean;
+  revoked: boolean;
+  revoked_at: string | null;
+  revoked_by: string | null;
+  created_at: string;
+  updated_at: string;
+  user?: Pick<AppUser, "id" | "full_name" | "role">;
+  granter?: Pick<AppUser, "id" | "full_name" | "role">;
+}
+
+export interface OfficeHoursSettings {
+  dashboard_login_start_time: string;
+  dashboard_login_end_time: string;
+  enforce_office_hours: boolean;
+}
+
+export interface ServerTime {
+  timestamp: string;
+  iso: string;
+  date: string;
+  time: string;
+  timezone: string;
+}

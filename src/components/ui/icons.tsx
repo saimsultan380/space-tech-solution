@@ -185,6 +185,7 @@ export {
   PanelRightClose,
   CircleDot,
   MinusCircle,
+  Scan,
 } from "lucide-react";
 
 export type { LucideIcon } from "lucide-react";
