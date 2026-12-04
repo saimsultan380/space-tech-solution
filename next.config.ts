@@ -42,6 +42,9 @@ const nextConfig: NextConfig = {
       dynamic: 30,
       static: 180,
     },
+    
+    // Disable turbopack for production builds (font compatibility)
+    turbo: undefined,
   },
   
   // ✨ Remove console logs in production
