@@ -28,7 +28,7 @@ export async function getServerTime(): Promise<ServerTime> {
     };
   }
 
-  return data as ServerTime;
+  return data as unknown as ServerTime;
 }
 
 /**

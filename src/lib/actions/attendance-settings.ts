@@ -86,8 +86,8 @@ export const getAttendanceSettings = unstable_cache(
       late_after_12h: format12Hour(settings.late_after_time),
       shift_end_12h: format12Hour(settings.shift_end_time),
       checkout_latest_12h: format12Hour(settings.checkout_latest_time),
-      dashboard_login_start_12h: settings.dashboard_login_start_time ? format12Hour(settings.dashboard_login_start_time) : undefined,
-      dashboard_login_end_12h: settings.dashboard_login_end_time ? format12Hour(settings.dashboard_login_end_time) : undefined,
+      dashboard_login_start_12h: (settings as any).dashboard_login_start_time ? format12Hour((settings as any).dashboard_login_start_time) : undefined,
+      dashboard_login_end_12h: (settings as any).dashboard_login_end_time ? format12Hour((settings as any).dashboard_login_end_time) : undefined,
     } as any;
   },
   ["attendance-settings"],

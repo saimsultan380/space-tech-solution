@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "cross-env NEXT_USE_TURBOPACK=0 next build",
     "start": "next start",
     "lint": "eslint",
     "types:gen": "supabase gen types typescript --project-id ewteezqqqfoalxgezpwr > src/types/supabase.ts",
@@ -52,6 +52,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "babel-plugin-react-compiler": "1.0.0",
+    "cross-env": "^10.1.0",
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "sharp": "^0.34.5",

@@ -195,6 +195,13 @@ export function TrashClient({ initialData, userRole, userId }: TrashClientProps)
           notes: [],
           sales: [],
           counts: { notes: 0, sales: 0, total: 0 },
+          pagination: {
+            page: 1,
+            limit: data.pagination.limit,
+            totalNotes: 0,
+            totalSales: 0,
+            totalPages: 0,
+          },
         });
         showFeedback("Recycle bin emptied.");
         router.refresh();

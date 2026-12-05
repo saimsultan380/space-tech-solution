@@ -14,12 +14,50 @@ export type Database = {
   }
   public: {
     Tables: {
+      _rls_policy_backup_20260829: {
+        Row: {
+          backed_up_at: string | null
+          cmd: string | null
+          permissive: string | null
+          policyname: unknown
+          qual: string | null
+          roles: unknown[] | null
+          schemaname: unknown
+          tablename: unknown
+          with_check: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          backed_up_at?: string | null
+          cmd?: string | null
+          permissive?: string | null
+          policyname?: unknown
+          qual?: string | null
+          roles?: unknown[] | null
+          schemaname?: unknown
+          tablename?: unknown
+          with_check?: string | null
+        }
+        Update: {
+          backed_up_at?: string | null
+          cmd?: string | null
+          permissive?: string | null
+          policyname?: unknown
+          qual?: string | null
+          roles?: unknown[] | null
+          schemaname?: unknown
+          tablename?: unknown
+          with_check?: string | null
+        }
+        Relationships: []
+      }
       agent_names: {
         Row: {
           created_at: string
           id: string
           name: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -42,6 +80,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           check_in?: string
           check_out?: string | null
@@ -78,6 +117,7 @@ export type Database = {
           sent_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           date: string
           id?: string
@@ -111,7 +151,10 @@ export type Database = {
           checkout_grace_minutes: number
           checkout_latest_time: string
           created_at: string
+          dashboard_login_end_time: string
+          dashboard_login_start_time: string
           early_checkout_minutes: number
+          enforce_office_hours: boolean
           id: number
           late_after_time: string
           notify_after_minutes: number
@@ -119,6 +162,7 @@ export type Database = {
           shift_start_time: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           allow_early_checkout?: boolean
           auto_leave_after_minutes?: number
@@ -127,7 +171,10 @@ export type Database = {
           checkout_grace_minutes?: number
           checkout_latest_time?: string
           created_at?: string
+          dashboard_login_end_time?: string
+          dashboard_login_start_time?: string
           early_checkout_minutes?: number
+          enforce_office_hours?: boolean
           id?: number
           late_after_time?: string
           notify_after_minutes?: number
@@ -143,7 +190,10 @@ export type Database = {
           checkout_grace_minutes?: number
           checkout_latest_time?: string
           created_at?: string
+          dashboard_login_end_time?: string
+          dashboard_login_start_time?: string
           early_checkout_minutes?: number
+          enforce_office_hours?: boolean
           id?: number
           late_after_time?: string
           notify_after_minutes?: number
@@ -159,6 +209,7 @@ export type Database = {
           id: string
           name: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -184,6 +235,7 @@ export type Database = {
           sync_completed_at: string | null
           sync_started_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           error_message?: string | null
@@ -222,6 +274,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           enrolled_at?: string | null
@@ -254,6 +307,34 @@ export type Database = {
           },
         ]
       }
+      call_setup_charges: {
+        Row: {
+          amount: number
+          created_at: string
+          ends_on: string
+          id: string
+          starts_on: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount: number
+          created_at?: string
+          ends_on: string
+          id?: string
+          starts_on: string
+          updated_at?: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          ends_on?: string
+          id?: string
+          starts_on?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       chargeback_activity: {
         Row: {
           actor_id: string | null
@@ -263,6 +344,7 @@ export type Database = {
           event_type: string
           id: string
         }
+        ComputedFields: never
         Insert: {
           actor_id?: string | null
           chargeback_id: string
@@ -304,6 +386,7 @@ export type Database = {
           id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           chargeback_id: string
           content: string
@@ -347,6 +430,7 @@ export type Database = {
           status: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           assigned_to?: string | null
           created_at?: string
@@ -394,6 +478,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           channel_id: string
           id?: string
@@ -438,6 +523,7 @@ export type Database = {
           name: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -483,6 +569,7 @@ export type Database = {
           is_reminder_sent: boolean | null
           title: string
         }
+        ComputedFields: never
         Insert: {
           channel_id?: string | null
           created_at?: string
@@ -538,6 +625,7 @@ export type Database = {
           sender_id: string
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           attachment_name?: string | null
           attachment_size?: number | null
@@ -617,6 +705,7 @@ export type Database = {
           sidebar_text_color: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active_tab_color?: string | null
           active_tab_text_color?: string | null
@@ -676,6 +765,7 @@ export type Database = {
           ssn_encrypted: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           account_no?: string
           address?: string
@@ -718,6 +808,93 @@ export type Database = {
           },
         ]
       }
+      daily_call_logs: {
+        Row: {
+          agent_id: string
+          created_at: string
+          id: string
+          log_date: string
+          screenshot_path: string | null
+          total_calls: number
+          total_sales: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          agent_id: string
+          created_at?: string
+          id?: string
+          log_date: string
+          screenshot_path?: string | null
+          total_calls: number
+          total_sales: number
+          updated_at?: string
+        }
+        Update: {
+          agent_id?: string
+          created_at?: string
+          id?: string
+          log_date?: string
+          screenshot_path?: string | null
+          total_calls?: number
+          total_sales?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "daily_call_logs_agent_id_fkey"
+            columns: ["agent_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      face_auth_logs: {
+        Row: {
+          attempt_at: string
+          confidence_score: number | null
+          created_at: string
+          error_message: string | null
+          id: string
+          ip_address: unknown
+          success: boolean
+          user_agent: string | null
+          user_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          attempt_at?: string
+          confidence_score?: number | null
+          created_at?: string
+          error_message?: string | null
+          id?: string
+          ip_address?: unknown
+          success: boolean
+          user_agent?: string | null
+          user_id?: string | null
+        }
+        Update: {
+          attempt_at?: string
+          confidence_score?: number | null
+          created_at?: string
+          error_message?: string | null
+          id?: string
+          ip_address?: unknown
+          success?: boolean
+          user_agent?: string | null
+          user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "face_auth_logs_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       leaves: {
         Row: {
           approver_id: string | null
@@ -733,6 +910,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           approver_id?: string | null
           approver_notes?: string | null
@@ -778,6 +956,51 @@ export type Database = {
           },
         ]
       }
+      login_logs: {
+        Row: {
+          created_at: string
+          id: string
+          ip_address: string | null
+          login_at: string
+          metadata: Json | null
+          reason: string | null
+          status: string
+          user_agent: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          ip_address?: string | null
+          login_at?: string
+          metadata?: Json | null
+          reason?: string | null
+          status: string
+          user_agent?: string | null
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          ip_address?: string | null
+          login_at?: string
+          metadata?: Json | null
+          reason?: string | null
+          status?: string
+          user_agent?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "login_logs_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       marketing_budget_transactions: {
         Row: {
           amount: number
@@ -789,6 +1012,7 @@ export type Database = {
           transaction_date: string
           type: string
         }
+        ComputedFields: never
         Insert: {
           amount?: number
           campaign_id: string
@@ -841,6 +1065,7 @@ export type Database = {
           type: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           assigned_to?: string | null
           created_at?: string
@@ -900,6 +1125,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           calls_made?: number
           campaign_id: string
@@ -909,7 +1135,7 @@ export type Database = {
           id?: string
           log_date: string
           notes?: string
-          total_daily_cost?: number | null
+          total_daily_cost?: never
           updated_at?: string
           user_id: string
         }
@@ -922,7 +1148,7 @@ export type Database = {
           id?: string
           log_date?: string
           notes?: string
-          total_daily_cost?: number | null
+          total_daily_cost?: never
           updated_at?: string
           user_id?: string
         }
@@ -962,6 +1188,7 @@ export type Database = {
           notes: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           budget_date: string
           campaign_id: string
@@ -1014,6 +1241,7 @@ export type Database = {
           sales_acquired: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           budget_assigned?: number
           calls_landed?: number
@@ -1048,6 +1276,25 @@ export type Database = {
           },
         ]
       }
+      merchant_names: {
+        Row: {
+          created_at: string
+          id: string
+          name: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          name: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          name?: string
+        }
+        Relationships: []
+      }
       notes: {
         Row: {
           content: string
@@ -1062,6 +1309,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           content: string
           created_at?: string
@@ -1097,6 +1345,13 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "notes_deleted_by_fkey"
+            columns: ["deleted_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "notes_sale_id_fkey"
             columns: ["sale_id"]
             isOneToOne: false
@@ -1122,6 +1377,7 @@ export type Database = {
           type: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           body: string
           created_at?: string
@@ -1160,6 +1416,7 @@ export type Database = {
           card_cvv_encrypted: string | null
           card_exp: string | null
           card_last_four: string | null
+          charge_card: boolean
           created_at: string
           customer_id: string
           encrypted_details: string
@@ -1170,6 +1427,7 @@ export type Database = {
           sale_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           account_holder_name?: string | null
           account_number_encrypted?: string | null
@@ -1179,6 +1437,7 @@ export type Database = {
           card_cvv_encrypted?: string | null
           card_exp?: string | null
           card_last_four?: string | null
+          charge_card?: boolean
           created_at?: string
           customer_id: string
           encrypted_details?: string
@@ -1198,6 +1457,7 @@ export type Database = {
           card_cvv_encrypted?: string | null
           card_exp?: string | null
           card_last_four?: string | null
+          charge_card?: boolean
           created_at?: string
           customer_id?: string
           encrypted_details?: string
@@ -1266,6 +1526,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           advance?: number | null
@@ -1374,6 +1635,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           color?: string | null
           content: string
@@ -1421,6 +1683,7 @@ export type Database = {
           status: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           account_holder_name: string
           account_number_encrypted: string
@@ -1475,6 +1738,7 @@ export type Database = {
           size_bytes: number
           uploaded_by: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           file_name: string
@@ -1514,6 +1778,74 @@ export type Database = {
           },
         ]
       }
+      sale_charge_requests: {
+        Row: {
+          agent_id: string
+          charging_at: string | null
+          created_at: string
+          decided_at: string | null
+          decline_reason: string | null
+          id: string
+          merchant_user_id: string | null
+          remarks: string | null
+          sale_id: string
+          status: string
+          updated_at: string
+          viewed_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          agent_id: string
+          charging_at?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decline_reason?: string | null
+          id?: string
+          merchant_user_id?: string | null
+          remarks?: string | null
+          sale_id: string
+          status?: string
+          updated_at?: string
+          viewed_at?: string | null
+        }
+        Update: {
+          agent_id?: string
+          charging_at?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decline_reason?: string | null
+          id?: string
+          merchant_user_id?: string | null
+          remarks?: string | null
+          sale_id?: string
+          status?: string
+          updated_at?: string
+          viewed_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sale_charge_requests_agent_id_fkey"
+            columns: ["agent_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sale_charge_requests_merchant_user_id_fkey"
+            columns: ["merchant_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sale_charge_requests_sale_id_fkey"
+            columns: ["sale_id"]
+            isOneToOne: true
+            referencedRelation: "sales"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       sales: {
         Row: {
           account_holder_name: string
@@ -1521,8 +1853,15 @@ export type Database = {
           agent_id: string
           agent_name: string | null
           amount: number
+          bill_payment_status: string | null
           billed_month: string
           card_last_four: string | null
+          charge_amount: number | null
+          charge_email: string | null
+          charge_first_name: string | null
+          charge_last_name: string | null
+          charge_merchant_name: string | null
+          charge_phone: string | null
           charged_amount: number
           company_name: string
           created_at: string
@@ -1542,7 +1881,6 @@ export type Database = {
           other_sale_data: string
           payment_method: string
           payment_status_after_sale: string | null
-          bill_payment_status: string | null
           policy_holder_name: string
           processing_notes: string
           processor_id: string | null
@@ -1559,14 +1897,22 @@ export type Database = {
           utility_company_service_number: string
           vehicle_details: string
         }
+        ComputedFields: never
         Insert: {
           account_holder_name?: string
           account_status?: string
           agent_id: string
           agent_name?: string | null
           amount?: number
+          bill_payment_status?: string | null
           billed_month: string
           card_last_four?: string | null
+          charge_amount?: number | null
+          charge_email?: string | null
+          charge_first_name?: string | null
+          charge_last_name?: string | null
+          charge_merchant_name?: string | null
+          charge_phone?: string | null
           charged_amount?: number
           company_name: string
           created_at?: string
@@ -1586,7 +1932,6 @@ export type Database = {
           other_sale_data?: string
           payment_method?: string
           payment_status_after_sale?: string | null
-          bill_payment_status?: string | null
           policy_holder_name?: string
           processing_notes?: string
           processor_id?: string | null
@@ -1609,8 +1954,15 @@ export type Database = {
           agent_id?: string
           agent_name?: string | null
           amount?: number
+          bill_payment_status?: string | null
           billed_month?: string
           card_last_four?: string | null
+          charge_amount?: number | null
+          charge_email?: string | null
+          charge_first_name?: string | null
+          charge_last_name?: string | null
+          charge_merchant_name?: string | null
+          charge_phone?: string | null
           charged_amount?: number
           company_name?: string
           created_at?: string
@@ -1630,7 +1982,6 @@ export type Database = {
           other_sale_data?: string
           payment_method?: string
           payment_status_after_sale?: string | null
-          bill_payment_status?: string | null
           policy_holder_name?: string
           processing_notes?: string
           processor_id?: string | null
@@ -1671,6 +2022,119 @@ export type Database = {
           },
         ]
       }
+      temporary_access: {
+        Row: {
+          created_at: string
+          granted_by: string
+          id: string
+          reason: string | null
+          revoked: boolean
+          revoked_at: string | null
+          revoked_by: string | null
+          updated_at: string
+          used: boolean
+          user_id: string
+          valid_from: string
+          valid_until: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          granted_by: string
+          id?: string
+          reason?: string | null
+          revoked?: boolean
+          revoked_at?: string | null
+          revoked_by?: string | null
+          updated_at?: string
+          used?: boolean
+          user_id: string
+          valid_from: string
+          valid_until: string
+        }
+        Update: {
+          created_at?: string
+          granted_by?: string
+          id?: string
+          reason?: string | null
+          revoked?: boolean
+          revoked_at?: string | null
+          revoked_by?: string | null
+          updated_at?: string
+          used?: boolean
+          user_id?: string
+          valid_from?: string
+          valid_until?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "temporary_access_granted_by_fkey"
+            columns: ["granted_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "temporary_access_revoked_by_fkey"
+            columns: ["revoked_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "temporary_access_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_face_data: {
+        Row: {
+          created_at: string
+          device_info: Json | null
+          face_descriptor: number[]
+          id: string
+          is_active: boolean
+          last_used_at: string | null
+          registered_at: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          device_info?: Json | null
+          face_descriptor: number[]
+          id?: string
+          is_active?: boolean
+          last_used_at?: string | null
+          registered_at?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          device_info?: Json | null
+          face_descriptor?: number[]
+          id?: string
+          is_active?: boolean
+          last_used_at?: string | null
+          registered_at?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_face_data_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       users: {
         Row: {
           address: string | null
@@ -1704,6 +2168,7 @@ export type Database = {
           role: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           allowed_modules?: string[] | null
@@ -1770,89 +2235,49 @@ export type Database = {
         }
         Relationships: []
       }
-      daily_call_logs: {
-        Row: {
-          id: string
-          agent_id: string
-          log_date: string
-          total_calls: number
-          total_sales: number
-          screenshot_path: string | null
-          created_at: string
-          updated_at: string
-        }
-        Insert: {
-          id?: string
-          agent_id: string
-          log_date: string
-          total_calls: number
-          total_sales: number
-          screenshot_path?: string | null
-          created_at?: string
-          updated_at?: string
-        }
-        Update: {
-          id?: string
-          agent_id?: string
-          log_date?: string
-          total_calls?: number
-          total_sales?: number
-          screenshot_path?: string | null
-          created_at?: string
-          updated_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "daily_call_logs_agent_id_fkey"
-            columns: ["agent_id"]
-            isOneToOne: false
-            referencedRelation: "users"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      ensure_self_chat: { Args: { p_user_id: string }; Returns: string }
-      get_visible_sales_raw_data: { Args: { p_sale_id: string }; Returns: string }
-      save_sales_raw_data: { Args: { p_sale_id: string; p_submitted: string }; Returns: undefined }
       daily_call_log_stats: {
         Args: {
-          p_from?: string | null
-          p_to?: string | null
-          p_agent?: string | null
-          p_search?: string | null
+          p_agent?: string
+          p_from?: string
+          p_search?: string
+          p_to?: string
         }
         Returns: {
+          days_logged: number
           total_calls: number
           total_sales: number
-          days_logged: number
         }[]
       }
       daily_call_logs_page: {
         Args: {
-          p_from?: string | null
-          p_to?: string | null
-          p_agent?: string | null
-          p_search?: string | null
+          p_agent?: string
+          p_from?: string
           p_limit?: number
           p_offset?: number
+          p_search?: string
+          p_to?: string
         }
         Returns: {
-          id: string
           agent_id: string
-          agent_name: string | null
+          agent_name: string
+          id: string
           log_date: string
+          screenshot_path: string
           total_calls: number
           total_sales: number
-          screenshot_path: string | null
         }[]
       }
+      ensure_self_chat: { Args: { p_user_id: string }; Returns: string }
       ensure_user_employee_id: { Args: { p_user_id: string }; Returns: string }
-      generate_employee_id: { Args: never; Returns: string }
+      generate_employee_id: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       get_agent_dashboard_stats: {
         Args: { p_agent_id: string; p_month: string }
         Returns: {
@@ -1889,8 +2314,32 @@ export type Database = {
           total_sales: number
         }[]
       }
+      get_attendance_vs_performance: {
+        Args: { p_month: string }
+        Returns: {
+          approved_sales: number
+          attendance_days: number
+          name: string
+        }[]
+      }
+      get_attendance_vs_performance_range: {
+        Args: { p_end: string; p_start: string }
+        Returns: {
+          approved_sales: number
+          attendance_days: number
+          name: string
+        }[]
+      }
       get_chargebacks_per_employee_stats: {
         Args: { target_month: string }
+        Returns: {
+          agent_id: string
+          count: number
+          name: string
+        }[]
+      }
+      get_chargebacks_per_employee_stats_range: {
+        Args: { p_end: string; p_start: string }
         Returns: {
           agent_id: string
           count: number
@@ -1912,35 +2361,90 @@ export type Database = {
           total_sales: number
         }[]
       }
+      get_dashboard_analytics_range: {
+        Args: { p_end: string; p_start: string }
+        Returns: {
+          open_chargebacks: number
+          pending_leaves: number
+          rejected_sales: number
+          today_on_leave: number
+          total_call_logs: number
+          total_chargebacks: number
+          total_customers: number
+          total_processing_accounts: number
+          total_revenue: number
+          total_sales: number
+        }[]
+      }
       get_direct_message_channel: {
         Args: { other_user_id: string }
         Returns: string
       }
+      get_employee_monthly_stats: {
+        Args: { p_month: string }
+        Returns: {
+          approved_sales: number
+          call_log_responses: number
+          call_setup_charges: number
+          call_to_sale_conversion: number
+          chargeback_amount: number
+          chargeback_ratio: number
+          chargebacks: number
+          days_present: number
+          full_name: string
+          id: string
+          rejected_sales: number
+          revenue: number
+          role: string
+          total_hours: number
+          total_sales: number
+        }[]
+      }
+      get_employee_monthly_stats_range: {
+        Args: { p_end: string; p_start: string }
+        Returns: {
+          approved_sales: number
+          call_log_responses: number
+          call_setup_charges: number
+          call_to_sale_conversion: number
+          chargeback_amount: number
+          chargeback_ratio: number
+          chargebacks: number
+          days_present: number
+          full_name: string
+          id: string
+          rejected_sales: number
+          revenue: number
+          role: string
+          total_hours: number
+          total_sales: number
+        }[]
+      }
       get_filtered_chargeback_stats: {
         Args: {
-          p_amount_sale_ids?: string[] | null
-          p_assigned_to?: string | null
-          p_assignee_ids?: string[] | null
-          p_from_date?: string | null
-          p_sale_ids?: string[] | null
-          p_search?: string | null
-          p_status?: string | null
-          p_to_date?: string | null
+          p_amount_sale_ids?: string[]
+          p_assigned_to?: string
+          p_assignee_ids?: string[]
+          p_from_date?: string
+          p_sale_ids?: string[]
+          p_search?: string
+          p_status?: string
+          p_to_date?: string
         }
         Returns: Json
       }
       get_filtered_sales_stats: {
         Args: {
-          p_agent_id?: string | null
-          p_from_date?: string | null
-          p_sale_type?: string | null
-          p_search?: string | null
-          p_to_date?: string | null
+          p_agent_id?: string
+          p_from_date?: string
+          p_sale_type?: string
+          p_search?: string
+          p_to_date?: string
         }
         Returns: Json
       }
       get_my_chat_channels: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           avatar_url: string
           created_at: string
@@ -1958,23 +2462,35 @@ export type Database = {
           name: string
         }[]
       }
+      get_processing_account_counts: {
+        Args: { p_account_type?: string; p_from?: string; p_to?: string }
+        Returns: Json
+      }
       get_processor_dashboard_stats: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           sales_this_week: number
           total_sales: number
           week_recorded_revenue: number
         }[]
       }
-      get_revenue_over_time: {
-        Args: { period_type?: string }
-        Returns: {
-          date: string
-          revenue: number
-        }[]
-      }
+      get_revenue_over_time:
+        | {
+            Args: { period_type?: string }
+            Returns: {
+              date: string
+              revenue: number
+            }[]
+          }
+        | {
+            Args: { p_end: string; p_start: string; period_type: string }
+            Returns: {
+              date: string
+              revenue: number
+            }[]
+          }
       get_sales_leaderboard: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           agent_id: string
           agent_name: string
@@ -1998,6 +2514,16 @@ export type Database = {
           total: number
         }[]
       }
+      get_sales_per_agent_stats_range: {
+        Args: { p_end: string; p_start: string }
+        Returns: {
+          agent_id: string
+          approved: number
+          name: string
+          revenue: number
+          total: number
+        }[]
+      }
       get_sales_per_processor_stats: {
         Args: { target_month: string }
         Returns: {
@@ -2008,10 +2534,71 @@ export type Database = {
           total: number
         }[]
       }
-      get_user_role: { Args: never; Returns: string }
+      get_sales_per_processor_stats_range: {
+        Args: { p_end: string; p_start: string }
+        Returns: {
+          approved: number
+          name: string
+          processor_id: string
+          rejected: number
+          total: number
+        }[]
+      }
+      get_server_time_pakistan: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      get_user_role: { Args: Record<PropertyKey, never>; Returns: string }
+      get_visible_sales_raw_data: {
+        Args: { p_sale_id: string }
+        Returns: string
+      }
+      has_temporary_access: { Args: { p_user_id: string }; Returns: boolean }
       is_channel_member: { Args: { chan_id: string }; Returns: boolean }
-      show_limit: { Args: never; Returns: number }
+      is_payment_card_bin: { Args: { p_digits: string }; Returns: boolean }
+      is_within_office_hours: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
+      luhn_verify: { Args: { p_digits: string }; Returns: boolean }
+      mark_temporary_access_used: {
+        Args: { p_user_id: string }
+        Returns: undefined
+      }
+      mask_payment_card_numbers: { Args: { input: string }; Returns: string }
+      restore_masked_card_numbers: {
+        Args: { original: string; submitted: string }
+        Returns: string
+      }
+      save_sales_raw_data: {
+        Args: { p_sale_id: string; p_submitted: string }
+        Returns: undefined
+      }
+      show_limit: { Args: Record<PropertyKey, never>; Returns: number }
       show_trgm: { Args: { "": string }; Returns: string[] }
+      transition_sale_charge_request: {
+        Args: { p_id: string; p_next: string; p_reason?: string }
+        Returns: {
+          agent_id: string
+          charging_at: string | null
+          created_at: string
+          decided_at: string | null
+          decline_reason: string | null
+          id: string
+          merchant_user_id: string | null
+          remarks: string | null
+          sale_id: string
+          status: string
+          updated_at: string
+          viewed_at: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "sale_charge_requests"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
     }
     Enums: {
       [_ in never]: never
@@ -2030,12 +2617,12 @@ export type Tables<
   DefaultSchemaTableNameOrOptions extends
     | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
         DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -2059,11 +2646,11 @@ export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -2084,11 +2671,11 @@ export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -2109,11 +2696,11 @@ export type Enums<
   DefaultSchemaEnumNameOrOptions extends
     | keyof DefaultSchema["Enums"]
     | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends DefaultSchemaEnumNameOrOptions extends {
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaEnumNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -2126,11 +2713,11 @@ export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
     | keyof DefaultSchema["CompositeTypes"]
     | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never = never,
+    : never) = never,
 > = PublicCompositeTypeNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }

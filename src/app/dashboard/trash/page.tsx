@@ -10,7 +10,7 @@ interface TrashPageProps {
 
 export default async function TrashPage(props: TrashPageProps) {
   const user = await requireAuth();
-  const params = await (props.searchParams || Promise.resolve({}));
+  const params = await (props.searchParams || Promise.resolve({ page: '1' }));
   const page = Number(params.page) || 1;
   
   const trashSummary = await getTrashItems(page, 20);

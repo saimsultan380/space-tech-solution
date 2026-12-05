@@ -116,10 +116,10 @@ export async function getDailyCallLogs(filters?: DailyCallLogFilters): Promise<D
   const agentId = user.role === "sales_agent" ? user.id : requestedAgent;
 
   const args = {
-    p_from: from,
-    p_to: to,
-    p_agent: agentId,
-    p_search: search,
+    p_from: from ?? undefined,
+    p_to: to ?? undefined,
+    p_agent: agentId ?? undefined,
+    p_search: search ?? undefined,
   };
 
   const [pageResult, statsResult] = await Promise.all([
