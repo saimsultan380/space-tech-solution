@@ -1,12 +1,10 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
-import { canAccessDashboard, getServerTime } from "@/lib/actions/office-hours";
-import { logLoginAttempt } from "@/lib/actions/login-logs";
 
 /**
- * Middleware to enforce office hours for dashboard access
+ * Middleware to enforce authentication and basic access control
  * Runs on every request to protected routes
- * Uses server-side time validation - cannot be bypassed by client
+ * Office hours and detailed logging moved to dashboard pages
  */
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({
@@ -69,7 +67,7 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Public routes - allow without authentication
-  const publicRoutes = ["/", "/login", "/blocked-hours", "/api"];
+  const publicRoutes = ["/", "/login", "/blocked-hours", "/api", "/face-login"];
   if (publicRoutes.some((route) => pathname.startsWith(route)) && pathname !== "/dashboard") {
     return response;
   }
@@ -81,12 +79,12 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // If authenticated and accessing dashboard, check office hours
+  // If authenticated and accessing dashboard, check basic user data
   if (user && pathname.startsWith("/dashboard")) {
     // Get user role from database
     const { data: userData } = await supabase
       .from("users")
-      .select("role, full_name, is_active")
+      .select("role, is_active")
       .eq("id", user.id)
       .single();
 
@@ -98,15 +96,6 @@ export async function middleware(request: NextRequest) {
 
     // Check if user is active
     if (!userData.is_active) {
-      // Log blocked attempt
-      await logLoginAttempt({
-        userId: user.id,
-        status: "blocked_inactive",
-        ipAddress: request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip") || null,
-        userAgent: request.headers.get("user-agent") || null,
-        reason: "User account is inactive",
-      });
-
       // Redirect to blocked page
       if (pathname !== "/blocked-hours") {
         const blockedUrl = new URL("/blocked-hours", request.url);
@@ -115,37 +104,8 @@ export async function middleware(request: NextRequest) {
       }
     }
 
-    // Check office hours (skip for super_admin)
-    if (userData.role !== "super_admin") {
-      try {
-        const accessCheck = await canAccessDashboard(user.id, userData.role);
-
-        if (!accessCheck.allowed) {
-          // Log blocked attempt
-          await logLoginAttempt({
-            userId: user.id,
-            status: "blocked_hours",
-            ipAddress: request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip") || null,
-            userAgent: request.headers.get("user-agent") || null,
-            reason: accessCheck.reason || "Outside office hours",
-          });
-
-          // Redirect to blocked page
-          if (pathname !== "/blocked-hours") {
-            const blockedUrl = new URL("/blocked-hours", request.url);
-            blockedUrl.searchParams.set("reason", "hours");
-            return NextResponse.redirect(blockedUrl);
-          }
-        } else {
-          // Access allowed - log success (but not on every request, only on login)
-          // We'll log this from the login page or dashboard page instead
-          // to avoid too many log entries
-        }
-      } catch (error) {
-        console.error("Error checking office hours:", error);
-        // On error, allow access (fail open)
-      }
-    }
+    // Office hours check will be handled in dashboard layout/pages
+    // This keeps middleware simple and Edge Runtime compatible
   }
 
   return response;
