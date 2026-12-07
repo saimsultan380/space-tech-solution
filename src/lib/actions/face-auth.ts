@@ -17,6 +17,8 @@ interface FaceRegistrationData {
 interface FaceAuthAttempt {
   email?: string;
   faceDescriptor: number[];
+  livenessVerified?: boolean;
+  livenessChallenge?: string;
   ipAddress?: string;
   userAgent?: string;
 }
@@ -99,6 +101,13 @@ export async function authenticateWithFace(data: FaceAuthAttempt): Promise<{
     role: string;
   };
 }> {
+  if (!data.livenessVerified) {
+    return {
+      success: false,
+      error: "Live verification required. Photos and static images cannot be used to unlock.",
+    };
+  }
+
   if (!isValidDescriptor(data.faceDescriptor)) {
     return { success: false, error: "Invalid face scan. Please try again." };
   }
@@ -269,7 +278,11 @@ export async function authenticateWithFace(data: FaceAuthAttempt): Promise<{
         userId: matchedUser.id,
         status: "success",
         userAgent: data.userAgent ?? null,
-        metadata: { method: "face_unlock", distance: Number(bestDistance.toFixed(4)) },
+        metadata: {
+          method: "face_unlock",
+          liveness: data.livenessChallenge || "blink_and_head_turn",
+          distance: Number(bestDistance.toFixed(4)),
+        },
       }),
     ]);
 

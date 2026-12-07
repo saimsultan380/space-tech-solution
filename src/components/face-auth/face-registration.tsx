@@ -308,8 +308,8 @@ export function FaceRegistration({ userId }: FaceRegistrationProps) {
         )}
 
         {cameraActive && (
-          <div className="space-y-3">
-            <div className="relative aspect-video overflow-hidden rounded-lg border border-border bg-black">
+          <div className="mx-auto max-w-xl space-y-3">
+            <div className="relative aspect-video overflow-hidden rounded-xl border border-border bg-black">
               <video
                 ref={videoRef}
                 autoPlay
@@ -318,7 +318,7 @@ export function FaceRegistration({ userId }: FaceRegistrationProps) {
                 className="h-full w-full -scale-x-100 object-cover"
               />
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <div className="h-48 w-48 rounded-full border-4 border-primary/60 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+                <div className="h-[80%] aspect-square max-h-72 max-w-72 rounded-full border-4 border-primary/70 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
               </div>
               {(!videoReady || capturing) && (
                 <div className="absolute inset-0 flex items-center justify-center bg-black/50 text-white">

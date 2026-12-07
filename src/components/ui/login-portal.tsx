@@ -1,6 +1,6 @@
 'use client';
 import React, { useState, useRef, useEffect } from 'react';
-import { Eye, EyeOff, Mail, Lock, Chrome, Twitter, Gamepad2 } from '@/components/ui/icons';
+import { Eye, EyeOff, Mail, Lock } from '@/components/ui/icons';
 
 interface LoginFormProps {
     onSubmit: (email: string, password: string, remember: boolean) => void;
@@ -20,11 +20,6 @@ interface FormInputProps {
     value: string;
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
     required?: boolean;
-}
-
-interface SocialButtonProps {
-    icon: React.ReactNode;
-    name: string;
 }
 
 interface ToggleSwitchProps {
@@ -49,15 +44,6 @@ const FormInput: React.FC<FormInputProps> = ({ icon, type, placeholder, value, o
                 className="login-field w-full pl-10 pr-3 py-2 bg-white/10 border border-white/10 rounded-lg text-white placeholder-white/40 caret-white focus:outline-none focus:border-blue-500/50 transition-all"
             />
         </div>
-    );
-};
-
-// SocialButton Component
-const SocialButton: React.FC<SocialButtonProps> = ({ icon }) => {
-    return (
-        <button className="flex items-center justify-center p-2 bg-white/5 border border-white/10 rounded-lg text-white/80 hover:bg-white/10 hover:text-white transition-colors">
-            {icon}
-        </button>
     );
 };
 
@@ -233,28 +219,6 @@ const LoginForm: React.FC<LoginFormProps> = ({ onSubmit, isSubmitting: externalS
                     {isSubmitting ? 'Verifying...' : 'Sign In'}
                 </button>
             </form>
-
-            <div className="mt-8">
-                <div className="relative flex items-center justify-center">
-                    <div className="border-t border-white/10 absolute w-full"></div>
-                    <div className="bg-transparent px-4 relative text-white/60 text-sm">
-                        secure access
-                    </div>
-                </div>
-
-                <div className="mt-6 grid grid-cols-3 gap-3">
-                    <SocialButton icon={<Chrome size={18} />} name="Google" />
-                    <SocialButton icon={<Twitter size={18} />} name="X" />
-                    <SocialButton icon={<Lock size={18} />} name="SSO" />
-                </div>
-            </div>
-
-            <p className="mt-8 text-center text-sm text-white/60">
-                Don't have an account?{' '}
-                <a href="#" className="font-medium text-white hover:text-purple-300 transition-colors">
-                    Create Account
-                </a>
-            </p>
         </div>
     );
 };

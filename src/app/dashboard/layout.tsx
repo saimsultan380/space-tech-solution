@@ -3,6 +3,7 @@ import { requireAuth } from "@/lib/auth";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { canAccessDashboard } from "@/lib/actions/office-hours";
+import { logBlockedAccessOnce } from "@/lib/actions/login-logs";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { DashboardLayoutFallback } from "@/components/layout/dashboard-layout-fallback";
 import { parseThemeColors } from "@/lib/theme-cookie";
@@ -33,6 +34,7 @@ async function DashboardAuthenticatedLayout({
   if (user.role !== "super_admin") {
     const access = await canAccessDashboard(user.id, user.role);
     if (!access.allowed) {
+      await logBlockedAccessOnce(user.id, access.reason);
       redirect("/blocked-hours");
     }
   }

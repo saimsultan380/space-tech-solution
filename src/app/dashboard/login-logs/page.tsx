@@ -8,6 +8,7 @@ export default async function LoginLogsPage(props: {
   searchParams: Promise<{
     user_id?: string;
     status?: string;
+    flag?: string;
     role?: string;
     start_date?: string;
     end_date?: string;
@@ -29,6 +30,7 @@ export default async function LoginLogsPage(props: {
   const filters = {
     userId: searchParams.user_id !== "all" ? searchParams.user_id : undefined,
     status: searchParams.status !== "all" ? (searchParams.status as any) : undefined,
+    flag: searchParams.flag === "after_hours" ? "after_hours" : undefined,
     role: searchParams.role !== "all" ? searchParams.role : undefined,
     startDate: searchParams.start_date,
     endDate: searchParams.end_date,

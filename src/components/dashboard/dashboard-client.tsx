@@ -9,9 +9,12 @@ import { SalesPerAgentChart } from "@/components/reports/charts/sales-per-agent-
 import { ConversionChart } from "@/components/reports/charts/conversion-chart";
 import { PayslipDashboardCard } from "@/components/payslips/payslip-dashboard-card";
 import { PerformanceAnalyticsWidget } from "./performance-analytics-widget";
-import { formatCurrency } from "@/lib/utils";
+import Link from "next/link";
+import { formatCurrency, formatDateTime } from "@/lib/utils";
+import { ROLE_LABELS } from "@/lib/constants";
+import { Badge } from "@/components/ui/badge";
 import { useCurrency } from "@/components/providers/currency-provider";
-import type { AppUser, Payslip } from "@/lib/types";
+import type { AppUser, Payslip, LoginLog } from "@/lib/types";
 import type { CompanySettings } from "@/lib/actions/company-settings";
 import { StatsPeriodFilter } from "@/components/ui/stats-period-filter";
 import { periodLabel, type StatsPeriod } from "@/lib/stats-period";
@@ -25,6 +28,7 @@ import {
   Eye,
   EyeOff,
   CalendarDays,
+  Shield,
   type LucideIcon,
 } from "@/components/ui/icons";
 
@@ -62,6 +66,7 @@ interface DashboardClientProps {
     early_checkout_minutes: number;
   };
   companySettings?: CompanySettings;
+  recentLogins?: { logs: LoginLog[]; afterHoursToday: number };
   secondaryLoading?: boolean;
   statsPeriod: StatsPeriod;
   onStatsPeriodChange: (period: StatsPeriod) => void;
@@ -77,6 +82,7 @@ export function DashboardClient({
   recentPayslips,
   attendanceSettings,
   companySettings,
+  recentLogins,
   secondaryLoading = false,
   statsPeriod,
   onStatsPeriodChange,
@@ -211,6 +217,97 @@ export function DashboardClient({
           cardTintClass="from-amber-500/[0.12] to-yellow-500/[0.06]"
         />
         <AttendanceWidget todayAttendance={todayAttendance} attendanceSettings={attendanceSettings} />
+      </div>
+
+      {/* Recent Login Activity & After-Hours Security Watch (Super Admin) */}
+      <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-md bg-primary/10">
+              <Shield className="h-4 w-4 text-primary" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold">Recent Login Activity (PKT)</h3>
+              <p className="text-xs text-muted-foreground">
+                Monitors dashboard sign-ins and flags unusual after-hours logins
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {(recentLogins?.afterHoursToday ?? 0) > 0 && (
+              <Link href="/dashboard/login-logs?flag=after_hours">
+                <Badge variant="warning" className="gap-1 cursor-pointer">
+                  <AlertTriangle className="h-3 w-3" />
+                  {recentLogins?.afterHoursToday} after-hours today
+                </Badge>
+              </Link>
+            )}
+            <Link
+              href="/dashboard/login-logs"
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              View all logs →
+            </Link>
+          </div>
+        </div>
+
+        {!recentLogins || recentLogins.logs.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No login records yet. New password, face unlock, and blocked attempts will appear here.
+          </p>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {recentLogins.logs.map((log) => {
+              const afterHours =
+                log.metadata?.after_hours === true || log.status === "blocked_hours";
+              const unusual = afterHours && log.user?.role !== "super_admin";
+              return (
+                <div
+                  key={log.id}
+                  className={`flex items-start justify-between gap-2 rounded-lg border p-3 ${
+                    unusual
+                      ? "border-amber-500/60 bg-amber-500/10"
+                      : "border-border bg-muted/20"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold">
+                      {log.user?.full_name || "Unknown"}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {ROLE_LABELS[log.user?.role || ""] || "User"} · {formatDateTime(log.login_at)}
+                    </p>
+                    {log.metadata?.method && (
+                      <p className="mt-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">
+                        {String(log.metadata.method).replace("_", " ")}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <Badge
+                      variant={
+                        log.status === "success"
+                          ? unusual
+                            ? "warning"
+                            : "success"
+                          : "destructive"
+                      }
+                      className="text-[10px]"
+                    >
+                      {log.status === "blocked_hours"
+                        ? "Blocked"
+                        : log.status === "failed"
+                          ? "Failed"
+                          : unusual
+                            ? "After Hours"
+                            : "On Shift"}
+                    </Badge>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Only show payslips if there are any */}

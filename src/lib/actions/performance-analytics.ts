@@ -3,13 +3,20 @@
 import { createClient } from "@/lib/supabase/server";
 import { requireAuth } from "@/lib/auth";
 import { getAttendanceSettings } from "@/lib/actions/attendance-settings";
-import { getShiftPosition, getShiftWindow } from "@/lib/attendance-shift";
+import {
+  addDaysIso,
+  getCurrentShiftDate,
+  getShiftPosition,
+  getShiftWindow,
+  workedMinutes,
+} from "@/lib/attendance-shift";
 
 export interface DailyWorkTrend {
   date: string;
   dayLabel: string;
   workHours: number;
   targetHours: number;
+  checkIns?: number;
 }
 
 export interface PerformanceEvaluationItem {
@@ -29,11 +36,16 @@ export interface TeamMemberPerformance {
   avgDailyHours: number;
   attendanceRate: number;
   onTimeRate: number;
+  daysAttended: number;
   salesCount?: number;
   notesCount?: number;
 }
 
 export interface PerformanceAnalyticsData {
+  scopeLabel: string;
+  targetHoursPerShift: number;
+  attendedDays: number;
+  workingDaysCount: number;
   score: number;
   onTimeRate: number;
   productivityRate: number;
@@ -43,10 +55,21 @@ export interface PerformanceAnalyticsData {
   teamSummary?: TeamMemberPerformance[];
 }
 
-function parseTimeToMinutes(timeStr: string): number {
-  if (!timeStr) return 9 * 60; // 9:00 AM default
-  const parts = timeStr.split(":");
-  return (parseInt(parts[0], 10) || 0) * 60 + (parseInt(parts[1], 10) || 0);
+function formatShortUtcDate(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  if (!y || !m || !d) return isoDate;
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+  }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+function isWeekendIso(isoDate: string): boolean {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  if (!y || !m || !d) return false;
+  const day = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return day === 0 || day === 6;
 }
 
 export async function getPerformanceAnalytics(
@@ -54,159 +77,54 @@ export async function getPerformanceAnalytics(
 ): Promise<PerformanceAnalyticsData> {
   const currentUser = await requireAuth();
   const supabase = await createClient();
-  const effectiveUserId = targetUserId || currentUser.id;
   const isSuperAdmin = currentUser.role === "super_admin";
 
+  // Non-admins can only view their own analytics; super admins can view team-wide or a specific member.
+  const selectedUserId = isSuperAdmin ? targetUserId || null : currentUser.id;
   const settings = await getAttendanceSettings();
-  const onTimeLimitRel = getShiftWindow(settings).lateRel;
-
-  // Last 30 days window
-  const now = new Date();
-  const past30Days = new Date();
-  past30Days.setDate(past30Days.getDate() - 29);
-  const startIsoDate = past30Days.toISOString().split("T")[0];
-  const endIsoDate = now.toISOString().split("T")[0];
-
-  // Fetch attendance for the user for the last 30 days
-  const { data: attendanceRows, error: attError } = await supabase
-    .from("attendance")
-    .select("id, user_id, date, check_in, check_out")
-    .eq("user_id", effectiveUserId)
-    .gte("date", startIsoDate)
-    .lte("date", endIsoDate)
-    .order("date", { ascending: true });
-
-  if (attError) {
-    console.error("[getPerformanceAnalytics] attendance error:", attError.message);
-  }
-
-  // Create 30 days trend list
-  const attendanceByDate = new Map<string, { check_in: string; check_out: string | null }>();
-  for (const row of attendanceRows || []) {
-    if (row.date) {
-      attendanceByDate.set(row.date, { check_in: row.check_in, check_out: row.check_out });
-    }
-  }
-
-  const dailyTrends: DailyWorkTrend[] = [];
-  let totalHours = 0;
-  let onTimeDays = 0;
-  let attendedDays = 0;
-  let workingDaysCount = 0;
-
-  for (let i = 29; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    const dateStr = d.toISOString().split("T")[0];
-    const isWeekend = d.getDay() === 0 || d.getDay() === 6;
-
-    if (!isWeekend) {
-      workingDaysCount++;
-    }
-
-    const rec = attendanceByDate.get(dateStr);
-    let hoursWorked = 0;
-
-    if (rec && rec.check_in) {
-      attendedDays++;
-      if (rec.check_out) {
-        const inMs = new Date(rec.check_in).getTime();
-        const outMs = new Date(rec.check_out).getTime();
-        hoursWorked = Math.max(0, Math.round(((outMs - inMs) / 3600000) * 10) / 10);
-      } else {
-        hoursWorked = 8.0; // default active shift
-      }
-      totalHours += hoursWorked;
-
-      // Check on-time punctuality (PKT, overnight aware)
-      if (getShiftPosition(rec.check_in, settings).relMinutes <= onTimeLimitRel) {
-        onTimeDays++;
-      }
-    }
-
-    dailyTrends.push({
-      date: dateStr,
-      dayLabel: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-      workHours: hoursWorked,
-      targetHours: 8.0,
-    });
-  }
-
-  const attendanceRate = workingDaysCount > 0
-    ? Math.min(100, Math.round((attendedDays / workingDaysCount) * 100))
-    : 100;
-  const onTimeRate = attendedDays > 0
-    ? Math.min(100, Math.round((onTimeDays / attendedDays) * 100))
-    : 85;
-
-  const targetMonthlyHours = workingDaysCount * 8.0;
-  const hoursCompletionRate = targetMonthlyHours > 0
-    ? Math.min(100, Math.round((totalHours / targetMonthlyHours) * 100))
-    : 80;
-
-  // Composite Performance Score (0-100)
-  const score = Math.min(
-    100,
-    Math.max(
-      35,
-      Math.round(
-        attendanceRate * 0.35 +
-        onTimeRate * 0.35 +
-        hoursCompletionRate * 0.30
-      )
-    )
+  const window = getShiftWindow(settings);
+  const onTimeLimitRel = window.lateRel;
+  const targetHoursPerShift = Math.max(
+    1,
+    Math.round(((window.endRel - window.startRel) / 60) * 10) / 10,
   );
 
-  // Dynamic feedback and evaluation points
-  const recommendations: PerformanceEvaluationItem[] = [];
+  // Last 30 shift days in PKT
+  const now = new Date();
+  const endIsoDate = getCurrentShiftDate(settings, now);
+  const startIsoDate = addDaysIso(endIsoDate, -29);
+  const currentRelNow = getShiftPosition(now, settings).relMinutes;
+  const isCurrentShiftOpen = currentRelNow <= window.latestCheckOutRel;
 
-  if (onTimeRate < 80) {
-    recommendations.push({
-      id: "rec-punctuality-alert",
-      title: "Punctuality Alert",
-      description: `Current on-time arrival rate is ${onTimeRate}%. Consistent check-in adherence can improve overall score by up to 15 points.`,
-      type: "alert",
-      category: "punctuality",
-    });
-  } else {
-    recommendations.push({
-      id: "rec-punctuality-good",
-      title: "Punctuality Standard Met",
-      description: `Solid arrival track record with ${onTimeDays} on-time shifts recorded this cycle.`,
-      type: "success",
-      category: "punctuality",
-    });
+  const computeRecordHours = (
+    date: string,
+    checkIn: string | null,
+    checkOut: string | null,
+  ): number => {
+    if (!checkIn) return 0;
+    if (checkOut) {
+      return workedMinutes(checkIn, checkOut) / 60;
+    }
+    // Only count elapsed live hours for the currently open shift; missed checkouts count 0h.
+    if (date === endIsoDate && isCurrentShiftOpen) {
+      const elapsedMs = Math.max(0, now.getTime() - new Date(checkIn).getTime());
+      return Math.min(targetHoursPerShift + 2, elapsedMs / 3600000);
+    }
+    return 0;
+  };
+
+  // Build list of 30 PKT calendar days + working-day count
+  const dayDates: string[] = [];
+  let workingDaysCount = 0;
+  for (let i = 29; i >= 0; i--) {
+    const d = addDaysIso(endIsoDate, -i);
+    dayDates.push(d);
+    if (!isWeekendIso(d)) workingDaysCount++;
   }
 
-  if (totalHours < targetMonthlyHours * 0.8) {
-    recommendations.push({
-      id: "rec-improvement-needed",
-      title: "Shift Hours Target",
-      description: "Consistent 8.0-hour shift fulfillment recommended to meet monthly operational targets.",
-      type: "warning",
-      category: "productivity",
-    });
-  } else {
-    recommendations.push({
-      id: "rec-work-hours",
-      title: "Consistent Shift Hours",
-      description: `Logged ${totalHours.toFixed(1)} total working hours across the 30-day tracking window.`,
-      type: "insight",
-      category: "productivity",
-    });
-  }
-
-  // Quality guideline
-  recommendations.push({
-    id: "rec-quality",
-    title: "Verification Compliance",
-    description: "Ensure all online and guest-pay processed bills include confirmation numbers and proof screenshots.",
-    type: "insight",
-    category: "quality",
-  });
-
-  // Team summary for Super Admin
-  let teamSummary: TeamMemberPerformance[] | undefined;
+  // Fetch active staff for team summary (or selected user name)
+  let scopeLabel = currentUser.full_name;
+  let staffIds: string[] = [];
 
   if (isSuperAdmin) {
     const { data: users } = await supabase
@@ -215,24 +133,189 @@ export async function getPerformanceAnalytics(
       .eq("is_active", true)
       .in("role", ["sales_agent", "processor"]);
 
-    const { data: allAttendance } = await supabase
-      .from("attendance")
-      .select("user_id, date, check_in, check_out")
-      .gte("date", startIsoDate)
-      .lte("date", endIsoDate);
+    const staffList = users || [];
+    staffIds = staffList.map((u) => u.id);
 
-    const { data: allSales } = await supabase
-      .from("sales")
-      .select("agent_id, status")
-      .is("deleted_at", null)
-      .gte("created_at", `${startIsoDate}T00:00:00.000Z`);
+    if (selectedUserId) {
+      const found = staffList.find((u) => u.id === selectedUserId);
+      scopeLabel = found?.full_name || currentUser.full_name;
+    } else {
+      scopeLabel = `All Active Staff (${staffList.length})`;
+    }
+  }
 
-    const { data: allNotes } = await supabase
-      .from("notes")
-      .select("user_id")
-      .eq("type", "processing")
-      .is("deleted_at", null)
-      .gte("created_at", `${startIsoDate}T00:00:00.000Z`);
+  // Fetch attendance for the 30-day PKT window
+  let attQuery = supabase
+    .from("attendance")
+    .select("id, user_id, date, check_in, check_out")
+    .gte("date", startIsoDate)
+    .lte("date", endIsoDate)
+    .order("date", { ascending: true });
+
+  if (selectedUserId) {
+    attQuery = attQuery.eq("user_id", selectedUserId);
+  } else if (isSuperAdmin && staffIds.length > 0) {
+    attQuery = attQuery.in("user_id", staffIds);
+  }
+
+  const { data: attendanceRows, error: attError } = await attQuery;
+  if (attError) {
+    console.error("[getPerformanceAnalytics] attendance error:", attError.message);
+  }
+
+  const rows = attendanceRows || [];
+
+  // Aggregate daily trends across the 30 PKT days
+  const byDate = new Map<string, Array<{ check_in: string; check_out: string | null }>>();
+  for (const r of rows) {
+    if (!r.date || !r.check_in) continue;
+    const list = byDate.get(r.date) || [];
+    list.push({ check_in: r.check_in, check_out: r.check_out });
+    byDate.set(r.date, list);
+  }
+
+  const dailyTrends: DailyWorkTrend[] = [];
+  let totalHours = 0;
+  let onTimeCount = 0;
+  let totalCheckIns = 0;
+  let daysWithAttendance = 0;
+
+  for (const dateStr of dayDates) {
+    const dayRows = byDate.get(dateStr) || [];
+    let dayTotalHours = 0;
+    for (const rec of dayRows) {
+      totalCheckIns++;
+      dayTotalHours += computeRecordHours(dateStr, rec.check_in, rec.check_out);
+      if (getShiftPosition(rec.check_in, settings).relMinutes <= onTimeLimitRel) {
+        onTimeCount++;
+      }
+    }
+
+    if (dayRows.length > 0) {
+      daysWithAttendance++;
+    }
+    totalHours += dayTotalHours;
+
+    // For team overview, chart displays average hours worked per checked-in staff member that day
+    const displayHours =
+      dayRows.length > 0
+        ? Math.round((dayTotalHours / dayRows.length) * 10) / 10
+        : 0;
+
+    dailyTrends.push({
+      date: dateStr,
+      dayLabel: formatShortUtcDate(dateStr),
+      workHours: displayHours,
+      targetHours: targetHoursPerShift,
+      checkIns: dayRows.length,
+    });
+  }
+
+  const expectedPersonShifts =
+    !selectedUserId && isSuperAdmin
+      ? Math.max(1, staffIds.length) * workingDaysCount
+      : workingDaysCount;
+
+  const attendanceRate =
+    expectedPersonShifts > 0
+      ? Math.min(100, Math.round((totalCheckIns / expectedPersonShifts) * 100))
+      : 0;
+  const onTimeRate =
+    totalCheckIns > 0
+      ? Math.min(100, Math.round((onTimeCount / totalCheckIns) * 100))
+      : 0;
+  const targetTotalHours = expectedPersonShifts * targetHoursPerShift;
+  const productivityRate =
+    targetTotalHours > 0
+      ? Math.min(100, Math.round((totalHours / targetTotalHours) * 100))
+      : 0;
+
+  const score =
+    totalCheckIns === 0
+      ? 0
+      : Math.min(
+        100,
+        Math.round(
+          attendanceRate * 0.35 + onTimeRate * 0.35 + productivityRate * 0.3,
+        ),
+      );
+
+  const recommendations: PerformanceEvaluationItem[] = [];
+  if (totalCheckIns === 0) {
+    recommendations.push({
+      id: "rec-no-data",
+      title: "No Attendance Recorded",
+      description: "No check-ins recorded in the last 30 days for this selection.",
+      type: "insight",
+      category: "punctuality",
+    });
+  } else {
+    if (onTimeRate < 80) {
+      recommendations.push({
+        id: "rec-punctuality-alert",
+        title: "Punctuality Alert",
+        description: `On-time arrival rate is ${onTimeRate}% (${onTimeCount}/${totalCheckIns} shifts on time).`,
+        type: "alert",
+        category: "punctuality",
+      });
+    } else {
+      recommendations.push({
+        id: "rec-punctuality-good",
+        title: "Punctuality Standard Met",
+        description: `${onTimeCount} of ${totalCheckIns} shifts started on time (${onTimeRate}%).`,
+        type: "success",
+        category: "punctuality",
+      });
+    }
+
+    if (productivityRate < 80) {
+      recommendations.push({
+        id: "rec-improvement-needed",
+        title: "Shift Hours Target",
+        description: `${totalHours.toFixed(1)}h logged vs ${targetHoursPerShift}h shift target (${productivityRate}%). Ensure check-outs are recorded.`,
+        type: "warning",
+        category: "productivity",
+      });
+    } else {
+      recommendations.push({
+        id: "rec-work-hours",
+        title: "Consistent Shift Hours",
+        description: `${totalHours.toFixed(1)} total hours logged across the 30-day window.`,
+        type: "insight",
+        category: "productivity",
+      });
+    }
+  }
+
+  // Team summary for Super Admin
+  let teamSummary: TeamMemberPerformance[] | undefined;
+
+  if (isSuperAdmin) {
+    const startUtcIso = new Date(`${startIsoDate}T00:00:00+05:00`).toISOString();
+    const [{ data: users }, { data: allAttendance }, { data: allSales }, { data: allNotes }] =
+      await Promise.all([
+        supabase
+          .from("users")
+          .select("id, full_name, role")
+          .eq("is_active", true)
+          .in("role", ["sales_agent", "processor"]),
+        supabase
+          .from("attendance")
+          .select("user_id, date, check_in, check_out")
+          .gte("date", startIsoDate)
+          .lte("date", endIsoDate),
+        supabase
+          .from("sales")
+          .select("agent_id")
+          .is("deleted_at", null)
+          .gte("created_at", startUtcIso),
+        supabase
+          .from("notes")
+          .select("user_id")
+          .eq("type", "processing")
+          .is("deleted_at", null)
+          .gte("created_at", startUtcIso),
+      ]);
 
     const salesCountByUser = new Map<string, number>();
     for (const s of allSales || []) {
@@ -248,45 +331,60 @@ export async function getPerformanceAnalytics(
       }
     }
 
-    teamSummary = (users || []).map((u) => {
-      const records = (allAttendance || []).filter((a) => a.user_id === u.id);
-      let userTotalHours = 0;
-      let userOnTime = 0;
+    teamSummary = (users || [])
+      .map((u) => {
+        const records = (allAttendance || []).filter((a) => a.user_id === u.id && a.check_in);
+        let userTotalHours = 0;
+        let userOnTime = 0;
 
-      for (const r of records) {
-        if (r.check_in && r.check_out) {
-          userTotalHours += (new Date(r.check_out).getTime() - new Date(r.check_in).getTime()) / 3600000;
-        } else if (r.check_in) {
-          userTotalHours += 8.0;
+        for (const r of records) {
+          userTotalHours += computeRecordHours(r.date, r.check_in, r.check_out);
+          if (getShiftPosition(r.check_in, settings).relMinutes <= onTimeLimitRel) {
+            userOnTime++;
+          }
         }
-        if (r.check_in) {
-          if (getShiftPosition(r.check_in, settings).relMinutes <= onTimeLimitRel) userOnTime++;
-        }
-      }
 
-      const userAttRate = workingDaysCount > 0 ? Math.min(100, Math.round((records.length / workingDaysCount) * 100)) : 100;
-      const userOnTimeRate = records.length > 0 ? Math.min(100, Math.round((userOnTime / records.length) * 100)) : 80;
-      const userScore = Math.min(100, Math.max(40, Math.round(userAttRate * 0.4 + userOnTimeRate * 0.4 + Math.min(100, (userTotalHours / (workingDaysCount * 8.0)) * 100) * 0.2)));
+        const userAttRate =
+          workingDaysCount > 0
+            ? Math.min(100, Math.round((records.length / workingDaysCount) * 100))
+            : 0;
+        const userOnTimeRate =
+          records.length > 0 ? Math.min(100, Math.round((userOnTime / records.length) * 100)) : 0;
+        const userHoursRate =
+          workingDaysCount > 0
+            ? Math.min(100, Math.round((userTotalHours / (workingDaysCount * targetHoursPerShift)) * 100))
+            : 0;
+        const userScore =
+          records.length === 0
+            ? 0
+            : Math.round(userAttRate * 0.35 + userOnTimeRate * 0.35 + userHoursRate * 0.3);
 
-      return {
-        userId: u.id,
-        name: u.full_name,
-        role: u.role,
-        score: userScore,
-        totalHours: Math.round(userTotalHours * 10) / 10,
-        avgDailyHours: records.length > 0 ? Math.round((userTotalHours / records.length) * 10) / 10 : 0,
-        attendanceRate: userAttRate,
-        onTimeRate: userOnTimeRate,
-        salesCount: salesCountByUser.get(u.id) || 0,
-        notesCount: notesCountByUser.get(u.id) || 0,
-      };
-    }).sort((a, b) => b.score - a.score);
+        return {
+          userId: u.id,
+          name: u.full_name,
+          role: u.role,
+          score: userScore,
+          totalHours: Math.round(userTotalHours * 10) / 10,
+          avgDailyHours:
+            records.length > 0 ? Math.round((userTotalHours / records.length) * 10) / 10 : 0,
+          attendanceRate: userAttRate,
+          onTimeRate: userOnTimeRate,
+          daysAttended: records.length,
+          salesCount: salesCountByUser.get(u.id) || 0,
+          notesCount: notesCountByUser.get(u.id) || 0,
+        };
+      })
+      .sort((a, b) => b.score - a.score);
   }
 
   return {
+    scopeLabel,
+    targetHoursPerShift,
+    attendedDays: selectedUserId ? daysWithAttendance : totalCheckIns,
+    workingDaysCount,
     score,
     onTimeRate,
-    productivityRate: Math.min(100, Math.round((totalHours / (workingDaysCount * 8.0 || 1)) * 100)) || 75,
+    productivityRate,
     totalWorkingHours: Math.round(totalHours * 10) / 10,
     dailyTrends,
     recommendations,

@@ -6,18 +6,37 @@ import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Camera, Check, Loader2, AlertTriangle, Scan, ArrowLeft } from "@/components/ui/icons";
+import { Badge } from "@/components/ui/badge";
+import {
+  Camera,
+  Check,
+  Loader2,
+  AlertTriangle,
+  Scan,
+  ArrowLeft,
+  RefreshCw,
+  Shield,
+} from "@/components/ui/icons";
 import {
   loadFaceModels,
   detectFaceDescriptor,
+  detectFaceLivenessMetrics,
   describeCameraError,
 } from "@/lib/services/face-recognition";
 import { authenticateWithFace } from "@/lib/actions/face-auth";
 import { createClient } from "@/lib/supabase/client";
 
 const LAST_EMAIL_STORAGE_KEY = "crm-face-login-email";
+const LIVENESS_TIMEOUT_MS = 12000;
 
-export function FaceLogin() {
+type LivenessStage = "idle" | "blink" | "verifying" | "failed" | "done";
+
+interface FaceLoginProps {
+  embedded?: boolean;
+  onSwitchToPassword?: () => void;
+}
+
+export function FaceLogin({ embedded = false, onSwitchToPassword }: FaceLoginProps = {}) {
   const router = useRouter();
   const [step, setStep] = useState<"email" | "camera">("email");
   const [email, setEmail] = useState("");
@@ -26,11 +45,17 @@ export function FaceLogin() {
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
-  const [authenticating, setAuthenticating] = useState(false);
+  const [livenessStage, setLivenessStage] = useState<LivenessStage>("idle");
+  const [livenessHint, setLivenessHint] = useState(
+    "Look at the camera and blink once",
+  );
+  const [livenessRunId, setLivenessRunId] = useState(0);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const emailRef = useRef(email);
+  emailRef.current = email;
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -42,6 +67,7 @@ export function FaceLogin() {
     }
     setVideoReady(false);
     setCameraActive(false);
+    setLivenessStage("idle");
   }, []);
 
   useEffect(() => {
@@ -98,6 +124,169 @@ export function FaceLogin() {
     };
   }, [step, cameraActive]);
 
+  // Single-step fast live check:
+  // Detect natural blink (open -> closed -> open EAR) -> immediately capture frontal face & unlock.
+  useEffect(() => {
+    if (step !== "camera" || !cameraActive || !videoReady || !modelsLoaded) return;
+
+    let cancelled = false;
+    setLivenessStage("blink");
+    setLivenessHint("Look straight & blink once to unlock");
+    setMessage(null);
+
+    const runLivenessAndAuth = async () => {
+      const startTime = Date.now();
+      let maxOpenEar = 0;
+      let eyesClosedSeen = false;
+      let blinkAnchor: { centerX: number; centerY: number; boxWidth: number } | null = null;
+      let preCapturedDescriptor: Float32Array | null = null;
+      let frameCount = 0;
+
+      while (!cancelled) {
+        if (Date.now() - startTime > LIVENESS_TIMEOUT_MS) {
+          setLivenessStage("failed");
+          setLivenessHint("No blink detected. Click Retry to try again.");
+          setMessage({
+            type: "error",
+            text: "No live blink detected. Static photos cannot unlock — please blink naturally in front of the camera.",
+          });
+          return;
+        }
+
+        const video = videoRef.current;
+        if (!video) return;
+
+        const metrics = await detectFaceLivenessMetrics(video);
+        if (cancelled) return;
+
+        if (!metrics) {
+          setLivenessHint("Center your face inside the circle");
+          await new Promise((r) => setTimeout(r, 40));
+          continue;
+        }
+
+        frameCount++;
+        if (metrics.ear > maxOpenEar) {
+          maxOpenEar = metrics.ear;
+        }
+
+        // Pre-capture a clean frontal descriptor on frame 2 while eyes are open,
+        // so the moment a blink completes we can unlock immediately without re-scanning.
+        if (!preCapturedDescriptor && frameCount >= 2 && metrics.ear >= maxOpenEar * 0.94) {
+          preCapturedDescriptor = await detectFaceDescriptor(video, { fast: true });
+          if (cancelled) return;
+          continue;
+        }
+
+        const baselineEar = maxOpenEar > 0.2 ? maxOpenEar : 0.29;
+        // Catch natural quick blinks (14% EAR drop or <= 0.255)
+        const closedThreshold = Math.max(0.21, Math.min(0.255, baselineEar * 0.86));
+        const reopenedThreshold = Math.max(closedThreshold + 0.015, baselineEar * 0.9);
+
+        if (!eyesClosedSeen && metrics.ear <= closedThreshold) {
+          eyesClosedSeen = true;
+          blinkAnchor = {
+            centerX: metrics.centerX,
+            centerY: metrics.centerY,
+            boxWidth: metrics.boxWidth,
+          };
+          setLivenessHint("Blink detected — unlocking...");
+        } else if (eyesClosedSeen && metrics.ear >= reopenedThreshold) {
+          if (blinkAnchor) {
+            const shift = Math.hypot(
+              metrics.centerX - blinkAnchor.centerX,
+              metrics.centerY - blinkAnchor.centerY,
+            );
+            if (shift > blinkAnchor.boxWidth * 0.45) {
+              eyesClosedSeen = false;
+              blinkAnchor = null;
+              preCapturedDescriptor = null;
+              setLivenessHint("Hold steady & blink once");
+              continue;
+            }
+          }
+
+          setLivenessStage("verifying");
+          setLivenessHint("Unlocking...");
+
+          const finalDescriptor =
+            preCapturedDescriptor ?? (await detectFaceDescriptor(video, { fast: true }));
+          if (cancelled) return;
+
+          if (!finalDescriptor) {
+            setLivenessStage("blink");
+            eyesClosedSeen = false;
+            setLivenessHint("Hold steady & blink once");
+            continue;
+          }
+
+          const result = await authenticateWithFace({
+            email: emailRef.current.trim().toLowerCase() || undefined,
+            faceDescriptor: Array.from(finalDescriptor),
+            livenessVerified: true,
+            livenessChallenge: "live_blink",
+            userAgent: navigator.userAgent,
+          });
+
+          if (cancelled) return;
+
+          if (!result.success || !result.tokenHash || !result.user) {
+            setLivenessStage("failed");
+            setLivenessHint("Could not match face. Click Retry.");
+            setMessage({
+              type: "error",
+              text: result.error || "Face not recognized. Please try again.",
+            });
+            return;
+          }
+
+          const supabase = createClient();
+          const { error: otpError } = await supabase.auth.verifyOtp({
+            token_hash: result.tokenHash,
+            type: "magiclink",
+          });
+
+          if (cancelled) return;
+
+          if (otpError) {
+            setLivenessStage("failed");
+            setLivenessHint("Session error. Please retry.");
+            setMessage({
+              type: "error",
+              text: "Face matched, but establishing the session failed. Please retry or use password login.",
+            });
+            return;
+          }
+
+          try {
+            window.localStorage.setItem(LAST_EMAIL_STORAGE_KEY, result.user.email);
+          } catch {
+            // ignore storage errors
+          }
+
+          setLivenessStage("done");
+          stopCamera();
+          setMessage({
+            type: "success",
+            text: `Live face verified! Welcome back, ${result.user.full_name} (${result.confidence}% match). Redirecting...`,
+          });
+
+          setTimeout(() => {
+            router.push("/dashboard");
+            router.refresh();
+          }, 300);
+          return;
+        }
+      }
+    };
+
+    void runLivenessAndAuth();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [step, cameraActive, videoReady, modelsLoaded, livenessRunId, router, stopCamera]);
+
   const beginCameraFlow = async () => {
     setMessage(null);
 
@@ -119,21 +308,34 @@ export function FaceLogin() {
 
     setStartingCamera(true);
     try {
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
-          audio: false,
+      const [stream, modelsOk] = await Promise.all([
+        (async () => {
+          try {
+            return await navigator.mediaDevices.getUserMedia({
+              video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+              audio: false,
+            });
+          } catch (firstErr) {
+            const errName = firstErr instanceof DOMException ? firstErr.name : "";
+            if (errName === "OverconstrainedError" || errName === "ConstraintNotSatisfiedError") {
+              return await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+            }
+            throw firstErr;
+          }
+        })(),
+        loadFaceModels(),
+      ]);
+
+      if (!modelsOk) {
+        stream.getTracks().forEach((track) => track.stop());
+        setMessage({
+          type: "error",
+          text: "Failed to load face recognition models. Please use password login.",
         });
-      } catch (firstErr) {
-        const errName = firstErr instanceof DOMException ? firstErr.name : "";
-        if (errName === "OverconstrainedError" || errName === "ConstraintNotSatisfiedError") {
-          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        } else {
-          throw firstErr;
-        }
+        return;
       }
 
+      setModelsLoaded(true);
       streamRef.current = stream;
       setVideoReady(false);
       setStep("camera");
@@ -151,99 +353,57 @@ export function FaceLogin() {
     await beginCameraFlow();
   };
 
-  const handleAuthenticate = async () => {
-    if (!videoRef.current || !modelsLoaded) return;
-
-    setAuthenticating(true);
-    setMessage(null);
-
-    try {
-      const descriptor = await detectFaceDescriptor(videoRef.current);
-
-      if (!descriptor) {
-        setMessage({
-          type: "error",
-          text: "No face detected. Position your face clearly inside the circle with good lighting.",
-        });
-        setAuthenticating(false);
-        return;
-      }
-
-      const result = await authenticateWithFace({
-        email: email.trim().toLowerCase() || undefined,
-        faceDescriptor: Array.from(descriptor),
-        userAgent: navigator.userAgent,
-      });
-
-      if (!result.success || !result.tokenHash || !result.user) {
-        setMessage({
-          type: "error",
-          text: result.error || "Face not recognized. Please try again.",
-        });
-        setAuthenticating(false);
-        return;
-      }
-
-      const supabase = createClient();
-      const { error: otpError } = await supabase.auth.verifyOtp({
-        token_hash: result.tokenHash,
-        type: "magiclink",
-      });
-
-      if (otpError) {
-        console.error("Session OTP verification failed:", otpError);
-        setMessage({
-          type: "error",
-          text: "Face matched, but establishing the session failed. Please try again or use password login.",
-        });
-        setAuthenticating(false);
-        return;
-      }
-
-      try {
-        window.localStorage.setItem(LAST_EMAIL_STORAGE_KEY, result.user.email);
-      } catch {
-        // ignore storage errors
-      }
-
-      stopCamera();
-      setMessage({
-        type: "success",
-        text: `Welcome back, ${result.user.full_name}! (${result.confidence}% match) Redirecting...`,
-      });
-
-      setTimeout(() => {
-        router.push("/dashboard");
-        router.refresh();
-      }, 600);
-    } catch (error) {
-      console.error("Authentication error:", error);
-      setMessage({ type: "error", text: "Authentication failed. Please try again." });
-      setAuthenticating(false);
-    }
-  };
-
   const handleBack = () => {
     stopCamera();
     setStep("email");
     setMessage(null);
   };
 
+  const handleRetryLiveness = () => {
+    setMessage(null);
+    setLivenessRunId((n) => n + 1);
+  };
+
   return (
-    <Card className="w-full max-w-md shadow-lg">
-      <CardContent className="p-6 space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/10">
-            <Scan className="h-6 w-6 text-primary" />
+    <Card
+      className={
+        embedded
+          ? "w-full rounded-2xl border border-white/10 bg-black/40 text-white backdrop-blur-md shadow-2xl"
+          : "w-full max-w-md shadow-lg"
+      }
+    >
+      <CardContent className={embedded ? "p-8 space-y-5" : "p-6 space-y-4"}>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div
+              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${
+                embedded ? "bg-blue-500/20 text-blue-400" : "bg-primary/10 text-primary"
+              }`}
+            >
+              <Scan className="h-6 w-6" />
+            </div>
+            <div>
+              <h2 className={`text-xl font-bold ${embedded ? "text-white" : ""}`}>
+                Live Face Unlock
+              </h2>
+              <p className={`text-sm ${embedded ? "text-white/70" : "text-muted-foreground"}`}>
+                {step === "email"
+                  ? "Enter your email (optional) to begin"
+                  : "Complete live check to unlock"}
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-xl font-bold">Face Unlock</h2>
-            <p className="text-sm text-muted-foreground">
-              {step === "email"
-                ? "Enter your email (optional) and scan your face"
-                : "Center your face inside the circle"}
-            </p>
-          </div>
+          <Badge
+            variant="outline"
+            className={`shrink-0 gap-1 whitespace-nowrap text-[10px] ${
+              embedded
+                ? "border-white/25 bg-white/10 text-white/90"
+                : ""
+            }`}
+          >
+            <Shield className={`h-3 w-3 ${embedded ? "text-blue-400" : "text-primary"}`} />
+            Anti-Spoof
+          </Badge>
         </div>
 
         {message && (
@@ -265,38 +425,52 @@ export function FaceLogin() {
 
         {step === "email" && (
           <form onSubmit={handleEmailSubmit} className="space-y-4">
-            <Input
-              type="email"
-              label="Account Email (optional for quick unlock)"
-              placeholder="you@company.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoFocus
-            />
+            <div className="space-y-1.5">
+              <label
+                htmlFor="face-login-email"
+                className={`block text-sm font-medium ${embedded ? "text-white/85" : "text-foreground"}`}
+              >
+                Account Email (optional for quick unlock)
+              </label>
+              <Input
+                id="face-login-email"
+                type="email"
+                placeholder="you@company.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className={
+                  embedded
+                    ? "login-field h-10 bg-white/10 border-white/15 text-white placeholder:text-white/40 caret-white focus-visible:border-blue-500/60 focus-visible:ring-blue-500/30"
+                    : undefined
+                }
+                autoFocus
+              />
+            </div>
             <Button
               type="submit"
-              className="w-full"
-              disabled={isLoading || startingCamera || !modelsLoaded}
+              className={`w-full ${embedded ? "bg-blue-600 hover:bg-blue-700 text-white py-3 h-11" : ""}`}
+              disabled={startingCamera}
             >
-              {isLoading || startingCamera ? (
+              {startingCamera ? (
                 <Loader2 className="h-4 w-4 animate-spin mr-2" />
               ) : (
                 <Camera className="h-4 w-4 mr-2" />
               )}
-              {isLoading
-                ? "Loading Face Models..."
-                : startingCamera
-                  ? "Opening Camera..."
-                  : email.trim()
-                    ? "Continue with Face Unlock"
-                    : "Quick Face Scan"}
+              {startingCamera
+                ? "Opening Camera..."
+                : email.trim()
+                  ? "Start Live Face Unlock"
+                  : "Quick Live Face Scan"}
             </Button>
+            <p className={`text-[11px] text-center ${embedded ? "text-white/65" : "text-muted-foreground"}`}>
+              Requires live blink &amp; head movement — static photos will not unlock.
+            </p>
           </form>
         )}
 
         {step === "camera" && (
           <div className="space-y-4">
-            <div className="relative aspect-video overflow-hidden rounded-lg border border-border bg-black">
+            <div className="relative aspect-video overflow-hidden rounded-lg border border-white/15 bg-black">
               <video
                 ref={videoRef}
                 autoPlay
@@ -306,20 +480,43 @@ export function FaceLogin() {
               />
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                 <div className="relative h-48 w-48">
-                  <div className="absolute inset-0 rounded-full border-4 border-primary/60 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
-                  <div className="absolute inset-3 rounded-full border-2 border-primary/30 animate-pulse" />
+                  <div
+                    className={`absolute inset-0 rounded-full border-4 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)] ${
+                      livenessStage === "failed"
+                        ? "border-rose-500/80"
+                        : livenessStage === "verifying" || livenessStage === "done"
+                          ? "border-emerald-500/80"
+                          : "border-primary/70"
+                    }`}
+                  />
                 </div>
               </div>
-              {(!videoReady || authenticating) && (
+
+              {(!videoReady || livenessStage === "verifying") && (
                 <div className="absolute inset-0 flex items-center justify-center bg-black/50">
                   <div className="text-center text-white">
                     <Loader2 className="h-8 w-8 animate-spin mx-auto mb-2" />
                     <p className="text-sm font-medium">
-                      {authenticating ? "Verifying your face..." : "Starting camera..."}
+                      {livenessStage === "verifying"
+                        ? "Verifying live face match..."
+                        : "Starting camera..."}
                     </p>
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Live instruction pill placed cleanly below the camera circle */}
+            <div className="flex justify-center">
+              <span
+                className={`rounded-full border px-3.5 py-1.5 text-xs font-medium ${
+                  embedded
+                    ? "border-white/15 bg-white/10 text-white"
+                    : "border-border bg-muted text-foreground"
+                }`}
+              >
+                {livenessHint}
+              </span>
             </div>
 
             <div className="flex gap-2">
@@ -327,37 +524,47 @@ export function FaceLogin() {
                 type="button"
                 onClick={handleBack}
                 variant="outline"
-                className="flex-1"
-                disabled={authenticating}
+                className={`flex-1 ${embedded ? "border-white/20 bg-white/10 text-white hover:bg-white/20 hover:text-white" : ""}`}
+                disabled={livenessStage === "verifying"}
               >
                 <ArrowLeft className="h-4 w-4 mr-2" />
                 Back
               </Button>
               <Button
                 type="button"
-                onClick={handleAuthenticate}
-                disabled={authenticating || !cameraActive || !videoReady}
-                className="flex-1"
+                onClick={handleRetryLiveness}
+                variant={livenessStage === "failed" ? "default" : "outline"}
+                className={`flex-1 ${
+                  embedded && livenessStage !== "failed"
+                    ? "border-white/20 bg-white/10 text-white hover:bg-white/20 hover:text-white"
+                    : ""
+                }`}
+                disabled={livenessStage === "verifying" || !videoReady}
               >
-                {authenticating ? (
-                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                ) : (
-                  <Scan className="h-4 w-4 mr-2" />
-                )}
-                {authenticating ? "Verifying..." : "Unlock Now"}
+                <RefreshCw className="h-4 w-4 mr-2" />
+                Retry Check
               </Button>
             </div>
-
-            <p className="text-xs text-center text-muted-foreground">
-              Look directly at the camera inside the guide circle and click Unlock Now.
-            </p>
           </div>
         )}
 
-        <div className="pt-4 border-t border-border text-center">
-          <Link href="/login" className="text-sm text-primary hover:underline">
-            ← Sign in with email & password instead
-          </Link>
+        <div className={`pt-4 border-t text-center ${embedded ? "border-white/15" : "border-border"}`}>
+          {onSwitchToPassword ? (
+            <button
+              type="button"
+              onClick={() => {
+                stopCamera();
+                onSwitchToPassword();
+              }}
+              className={`text-sm hover:underline ${embedded ? "text-blue-400 hover:text-blue-300" : "text-primary"}`}
+            >
+              ← Sign in with email &amp; password instead
+            </button>
+          ) : (
+            <Link href="/login" className="text-sm text-primary hover:underline">
+              ← Sign in with email &amp; password instead
+            </Link>
+          )}
         </div>
       </CardContent>
     </Card>

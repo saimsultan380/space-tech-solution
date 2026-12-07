@@ -2,7 +2,13 @@ import * as faceapi from "face-api.js";
 
 let modelsLoaded = false;
 let loadingPromise: Promise<boolean> | null = null;
+let ssdLoaded = false;
 
+/**
+ * Loads only the fast, lightweight models (~6.9 MB vs ~12.6 MB):
+ * TinyFaceDetector + FaceLandmark68 + FaceRecognition.
+ * SSD MobileNet is lazy-loaded only as a fallback if needed.
+ */
 export async function loadFaceModels(): Promise<boolean> {
   if (typeof window === "undefined") return false;
   if (modelsLoaded) return true;
@@ -16,7 +22,6 @@ export async function loadFaceModels(): Promise<boolean> {
         faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
         faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
         faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
-        faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
       ]);
 
       modelsLoaded = true;
@@ -29,6 +34,17 @@ export async function loadFaceModels(): Promise<boolean> {
   })();
 
   return loadingPromise;
+}
+
+async function ensureSsdFallbackLoaded(): Promise<boolean> {
+  if (ssdLoaded) return true;
+  try {
+    await faceapi.nets.ssdMobilenetv1.loadFromUri("/models");
+    ssdLoaded = true;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function waitForVideoReady(
@@ -65,18 +81,23 @@ export async function waitForVideoReady(
 
 export async function detectFaceDescriptor(
   imageElement: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
+  options?: { fast?: boolean },
 ): Promise<Float32Array | null> {
   try {
+    let source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement = imageElement;
     if (imageElement instanceof HTMLVideoElement) {
       const ready = await waitForVideoReady(imageElement);
       if (!ready) return null;
+      if (options?.fast) {
+        source = getScaledVideoCanvas(imageElement, 320);
+      }
     }
 
-    // Fast pass with TinyFaceDetector
+    const inputSize = options?.fast ? 224 : 416;
     const tinyDetection = await faceapi
       .detectSingleFace(
-        imageElement,
-        new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.4 }),
+        source,
+        new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold: 0.35 }),
       )
       .withFaceLandmarks()
       .withFaceDescriptor();
@@ -85,20 +106,47 @@ export async function detectFaceDescriptor(
       return tinyDetection.descriptor;
     }
 
-    // Accurate fallback with SSD MobileNet v1 (better in indoor / uneven lighting)
-    const ssdDetection = await faceapi
-      .detectSingleFace(
-        imageElement,
-        new faceapi.SsdMobilenetv1Options({ minConfidence: 0.4 }),
-      )
-      .withFaceLandmarks()
-      .withFaceDescriptor();
+    if (options?.fast) {
+      return null;
+    }
 
-    return ssdDetection ? ssdDetection.descriptor : null;
+    // Accurate fallback with SSD MobileNet v1 (only for enrollment / non-fast mode)
+    if (await ensureSsdFallbackLoaded()) {
+      const ssdDetection = await faceapi
+        .detectSingleFace(
+          source,
+          new faceapi.SsdMobilenetv1Options({ minConfidence: 0.4 }),
+        )
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+
+      return ssdDetection ? ssdDetection.descriptor : null;
+    }
+
+    return null;
   } catch (error) {
     console.error("Face detection error:", error);
     return null;
   }
+}
+
+let sharedWorkCanvas: HTMLCanvasElement | null = null;
+function getScaledVideoCanvas(video: HTMLVideoElement, targetWidth: number): HTMLCanvasElement {
+  if (!sharedWorkCanvas) {
+    sharedWorkCanvas = document.createElement("canvas");
+  }
+  const scale = targetWidth / Math.max(1, video.videoWidth);
+  const w = Math.round(video.videoWidth * scale);
+  const h = Math.round(video.videoHeight * scale);
+  if (sharedWorkCanvas.width !== w || sharedWorkCanvas.height !== h) {
+    sharedWorkCanvas.width = w;
+    sharedWorkCanvas.height = h;
+  }
+  const ctx = sharedWorkCanvas.getContext("2d");
+  if (ctx) {
+    ctx.drawImage(video, 0, 0, w, h);
+  }
+  return sharedWorkCanvas;
 }
 
 /**
@@ -134,6 +182,71 @@ export async function captureAveragedFaceDescriptor(
     averaged[j] /= collected.length;
   }
   return averaged;
+}
+
+export interface FaceLivenessMetrics {
+  ear: number;
+  yawRatio: number;
+  boxWidth: number;
+  centerX: number;
+  centerY: number;
+}
+
+function pointDist(a: faceapi.Point, b: faceapi.Point): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function computeEyeAspectRatio(eye: faceapi.Point[]): number {
+  if (eye.length < 6) return 0.3;
+  const v1 = pointDist(eye[1], eye[5]);
+  const v2 = pointDist(eye[2], eye[4]);
+  const h = pointDist(eye[0], eye[3]);
+  return h > 0 ? (v1 + v2) / (2 * h) : 0.3;
+}
+
+/**
+ * Ultra-fast landmark-only pass (~15-25ms on 320px canvas) for real-time blink detection.
+ */
+export async function detectFaceLivenessMetrics(
+  video: HTMLVideoElement,
+): Promise<FaceLivenessMetrics | null> {
+  try {
+    if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+      return null;
+    }
+
+    const canvas = getScaledVideoCanvas(video, 320);
+    const detection = await faceapi
+      .detectSingleFace(
+        canvas,
+        new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.35 }),
+      )
+      .withFaceLandmarks();
+
+    if (!detection) return null;
+
+    const leftEar = computeEyeAspectRatio(detection.landmarks.getLeftEye());
+    const rightEar = computeEyeAspectRatio(detection.landmarks.getRightEye());
+    const ear = (leftEar + rightEar) / 2;
+
+    const positions = detection.landmarks.positions;
+    const leftJaw = positions[0];
+    const rightJaw = positions[16];
+    const noseTip = positions[30];
+    const jawSpan = Math.max(1, rightJaw.x - leftJaw.x);
+    const yawRatio = (noseTip.x - leftJaw.x) / jawSpan;
+    const box = detection.detection.box;
+
+    return {
+      ear,
+      yawRatio,
+      boxWidth: box.width,
+      centerX: box.x + box.width / 2,
+      centerY: box.y + box.height / 2,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function compareFaceDescriptors(

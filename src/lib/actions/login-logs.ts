@@ -230,6 +230,7 @@ export async function getRecentLoginActivity(limit: number = 8) {
 export async function getLoginLogs(filters?: {
   userId?: string;
   status?: LoginLogStatus;
+  flag?: string;
   startDate?: string;
   endDate?: string;
   role?: string;
@@ -275,14 +276,17 @@ export async function getLoginLogs(filters?: {
     query = query.eq("status", filters.status);
   }
 
+  if (filters?.flag === "after_hours") {
+    query = query.or("metadata->>after_hours.eq.true,status.eq.blocked_hours");
+  }
+
   if (filters?.startDate) {
-    query = query.gte("login_at", filters.startDate);
+    query = query.gte("login_at", pktDayStartIso(filters.startDate));
   }
 
   if (filters?.endDate) {
-    // Add one day to include the end date
-    const endDateTime = new Date(filters.endDate);
-    endDateTime.setDate(endDateTime.getDate() + 1);
+    const endDateTime = new Date(pktDayStartIso(filters.endDate));
+    endDateTime.setUTCDate(endDateTime.getUTCDate() + 1);
     query = query.lt("login_at", endDateTime.toISOString());
   }
 
@@ -332,24 +336,19 @@ export async function getLoginStats(filters?: {
 
   const supabase = await createClient();
 
-  // Build date filter
-  let dateFilter = "";
-  if (filters?.startDate) {
-    dateFilter += ` AND login_at >= '${filters.startDate}'`;
-  }
-  if (filters?.endDate) {
-    const endDateTime = new Date(filters.endDate);
-    endDateTime.setDate(endDateTime.getDate() + 1);
-    dateFilter += ` AND login_at < '${endDateTime.toISOString()}'`;
-  }
-
-  // Get total logins today
-  const today = new Date().toISOString().split("T")[0];
+  const pktToday = getPktParts().date;
+  const today = pktDayStartIso(pktToday);
   const { count: todayCount } = await supabase
     .from("login_logs")
     .select("*", { count: "exact", head: true })
     .gte("login_at", today)
     .eq("status", "success");
+
+  const { count: afterHoursToday } = await supabase
+    .from("login_logs")
+    .select("*", { count: "exact", head: true })
+    .gte("login_at", today)
+    .or("metadata->>after_hours.eq.true,status.eq.blocked_hours");
 
   // Get blocked attempts today
   const { count: blockedToday } = await supabase
@@ -367,10 +366,10 @@ export async function getLoginStats(filters?: {
 
   const uniqueUsers = new Set(uniqueUsersData?.map((log) => log.user_id) || []).size;
 
-  // Get yesterday's stats for comparison
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayStr = yesterday.toISOString().split("T")[0];
+  // Get yesterday's stats for comparison (PKT)
+  const yesterdayDt = new Date(today);
+  yesterdayDt.setUTCDate(yesterdayDt.getUTCDate() - 1);
+  const yesterdayStr = yesterdayDt.toISOString();
 
   const { count: yesterdayCount } = await supabase
     .from("login_logs")
@@ -406,7 +405,7 @@ export async function getLoginStats(filters?: {
 
   const hourCounts: Record<number, number> = {};
   hourlyData?.forEach((log) => {
-    const hour = new Date(log.login_at).getHours();
+    const hour = Math.floor(getPktParts(new Date(log.login_at)).minutes / 60);
     hourCounts[hour] = (hourCounts[hour] || 0) + 1;
   });
 
@@ -434,6 +433,7 @@ export async function getLoginStats(filters?: {
     loginGrowth: parseFloat(loginGrowth),
     blockedAttempts: blockedToday || 0,
     blockedGrowth: parseFloat(blockedGrowth),
+    afterHoursToday: afterHoursToday || 0,
     uniqueUsers,
     peakHour: peakHourStr,
     avgLoginsPerDay,

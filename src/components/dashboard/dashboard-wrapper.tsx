@@ -8,8 +8,9 @@ import {
   ProcessorDashboard,
   DashboardSkeleton,
 } from "./dashboard-lazy";
-import type { AppUser, Payslip, AttendanceSettings } from "@/lib/types";
+import type { AppUser, Payslip, AttendanceSettings, LoginLog } from "@/lib/types";
 import type { CompanySettings } from "@/lib/actions/company-settings";
+import { getRecentLoginActivity } from "@/lib/actions/login-logs";
 import {
   getDashboardStats,
   getSalesPerAgent,
@@ -146,6 +147,12 @@ function AdminDashboardWrapper({ user }: { user: AppUser }) {
     staleTime: SETTINGS_STALE_MS,
   });
 
+  const { data: recentLogins = { logs: [] as LoginLog[], afterHoursToday: 0 } } = useQuery({
+    queryKey: ["recent-login-activity"],
+    queryFn: () => getRecentLoginActivity(6),
+    staleTime: STATS_STALE_MS,
+  });
+
   // Paint as soon as primary stats are ready — charts/payslips/settings fill in after.
   if (statsLoading) {
     return <DashboardSkeleton />;
@@ -164,6 +171,7 @@ function AdminDashboardWrapper({ user }: { user: AppUser }) {
       recentPayslips={recentPayslips}
       attendanceSettings={attendanceSettings}
       companySettings={companySettings}
+      recentLogins={recentLogins}
       secondaryLoading={
         attendanceLoading ||
         salesPerAgentLoading ||
@@ -222,6 +230,12 @@ function AgentDashboardWrapper({
     staleTime: SETTINGS_STALE_MS,
   });
 
+  const { data: recentLogins = { logs: [] as LoginLog[], afterHoursToday: 0 } } = useQuery({
+    queryKey: ["recent-login-activity"],
+    queryFn: () => getRecentLoginActivity(6),
+    staleTime: STATS_STALE_MS,
+  });
+
   // Show skeleton only until the primary stats are ready — secondary data
   // (payslips, settings) renders progressively once the above resolves.
   if (statsLoading || salesLoading) {
@@ -273,6 +287,12 @@ function ProcessorDashboardWrapper({ user }: { user: AppUser }) {
     queryKey: ["company-settings"],
     queryFn: getCompanySettings,
     staleTime: SETTINGS_STALE_MS,
+  });
+
+  const { data: recentLogins = { logs: [] as LoginLog[], afterHoursToday: 0 } } = useQuery({
+    queryKey: ["recent-login-activity"],
+    queryFn: () => getRecentLoginActivity(6),
+    staleTime: STATS_STALE_MS,
   });
 
   if (statsLoading) {

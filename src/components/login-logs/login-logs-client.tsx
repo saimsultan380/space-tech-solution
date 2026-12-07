@@ -20,7 +20,7 @@ import { TableLoadingOverlay } from "@/components/ui/table-loading-overlay";
 import { TableDataExport } from "@/components/ui/table-data-export";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { ROLE_LABELS } from "@/lib/constants";
-import { Activity, TrendingUp, Users, Clock, Shield, ListFilter } from "@/components/ui/icons";
+import { Activity, Users, Clock, Shield, ListFilter, AlertTriangle } from "@/components/ui/icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DateField } from "@/components/ui/date-field";
 import type { LoginLog } from "@/lib/types";
@@ -38,6 +38,7 @@ interface LoginLogsClientProps {
     loginGrowth: number;
     blockedAttempts: number;
     blockedGrowth: number;
+    afterHoursToday?: number;
     uniqueUsers: number;
     peakHour: string;
     avgLoginsPerDay: number;
@@ -57,6 +58,7 @@ export function LoginLogsClient({ logsResponse, stats, users }: LoginLogsClientP
   const roleFilter = searchParams.get("role") || "all";
   const userFilter = searchParams.get("user_id") || "all";
   const statusFilter = searchParams.get("status") || "all";
+  const flagFilter = searchParams.get("flag") || "all";
   const startDate = searchParams.get("start_date") || "";
   const endDate = searchParams.get("end_date") || "";
 
@@ -128,7 +130,10 @@ export function LoginLogsClient({ logsResponse, stats, users }: LoginLogsClientP
     }
   };
 
-  const hasActiveFilters = roleFilter !== "all" || userFilter !== "all" || statusFilter !== "all" || startDate || endDate;
+  const isAfterHoursLog = (log: LoginLog): boolean =>
+    log.metadata?.after_hours === true || log.status === "blocked_hours";
+
+  const hasActiveFilters = roleFilter !== "all" || userFilter !== "all" || statusFilter !== "all" || flagFilter !== "all" || startDate || endDate;
 
   return (
     <div className="space-y-6">
@@ -141,7 +146,7 @@ export function LoginLogsClient({ logsResponse, stats, users }: LoginLogsClientP
       </div>
 
       {/* Stats Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <Card>
           <CardContent className="pt-6">
             <div className="flex items-center justify-between">
@@ -168,6 +173,35 @@ export function LoginLogsClient({ logsResponse, stats, users }: LoginLogsClientP
                 </p>
               </div>
               <Shield className="h-8 w-8 text-muted-foreground" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card
+          className={
+            (stats.afterHoursToday ?? 0) > 0
+              ? "border-amber-500/50 bg-amber-500/5"
+              : undefined
+          }
+        >
+          <CardContent className="pt-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-muted-foreground">After-Hours Today</p>
+                <p className="text-2xl font-bold text-amber-600 dark:text-amber-400">
+                  {stats.afterHoursToday ?? 0}
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateFilters({ flag: flagFilter === "after_hours" ? "all" : "after_hours", page: 1 })
+                  }
+                  className="text-xs text-primary hover:underline"
+                >
+                  {flagFilter === "after_hours" ? "Showing after-hours" : "Filter unusual"}
+                </button>
+              </div>
+              <AlertTriangle className="h-8 w-8 text-amber-500" />
             </div>
           </CardContent>
         </Card>
@@ -304,6 +338,19 @@ export function LoginLogsClient({ logsResponse, stats, users }: LoginLogsClientP
               onChange={(e) => updateFilters({ status: e.target.value, page: 1 })}
             />
 
+            <Button
+              type="button"
+              variant={flagFilter === "after_hours" ? "default" : "outline"}
+              size="sm"
+              onClick={() =>
+                updateFilters({ flag: flagFilter === "after_hours" ? "all" : "after_hours", page: 1 })
+              }
+              className="h-10"
+            >
+              <AlertTriangle className="mr-1.5 h-3.5 w-3.5" />
+              After-Hours Only
+            </Button>
+
             {hasActiveFilters && (
               <Button
                 type="button"
@@ -323,12 +370,14 @@ export function LoginLogsClient({ logsResponse, stats, users }: LoginLogsClientP
               </span>
               <TableDataExport
                 filenameBase="login-logs"
-                headers={["Date & Time", "User", "Role", "Status", "IP Address", "Reason"]}
+                headers={["Date & Time (PKT)", "User", "Role", "Status", "Timing", "Method", "IP Address", "Reason"]}
                 rows={logs.map((log) => [
                   formatDateTime(log.login_at),
                   log.user?.full_name || "Unknown",
                   ROLE_LABELS[log.user?.role || ""] || "N/A",
                   getStatusLabel(log.status),
+                  isAfterHoursLog(log) ? "After Hours" : "Office Hours",
+                  String(log.metadata?.method || "password"),
                   log.ip_address || "-",
                   log.reason || "-",
                 ])}
@@ -350,39 +399,70 @@ export function LoginLogsClient({ logsResponse, stats, users }: LoginLogsClientP
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Date & Time</TableHead>
+                  <TableHead>Date & Time (PKT)</TableHead>
                   <TableHead>User</TableHead>
                   <TableHead>Role</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead>Timing / Method</TableHead>
                   <TableHead>IP Address</TableHead>
                   <TableHead>Reason</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {logs.map((log) => (
-                  <TableRow key={log.id}>
-                    <TableCell className="whitespace-nowrap font-medium">
-                      {formatDateTime(log.login_at)}
-                    </TableCell>
-                    <TableCell>{log.user?.full_name || "Unknown"}</TableCell>
-                    <TableCell>
-                      <Badge variant="secondary" className="whitespace-nowrap">
-                        {ROLE_LABELS[log.user?.role || ""] || "N/A"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={getStatusVariant(log.status)} className="whitespace-nowrap">
-                        {getStatusLabel(log.status)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {log.ip_address || "-"}
-                    </TableCell>
-                    <TableCell className="max-w-xs truncate text-sm text-muted-foreground">
-                      {log.reason || "-"}
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {logs.map((log) => {
+                  const afterHours = isAfterHoursLog(log);
+                  const nonAdminUnusual = afterHours && log.user?.role !== "super_admin";
+                  return (
+                    <TableRow
+                      key={log.id}
+                      className={
+                        nonAdminUnusual
+                          ? "bg-amber-500/10 hover:bg-amber-500/15 border-l-4 border-l-amber-500"
+                          : undefined
+                      }
+                    >
+                      <TableCell className="whitespace-nowrap font-medium">
+                        {formatDateTime(log.login_at)}
+                      </TableCell>
+                      <TableCell className="font-medium">{log.user?.full_name || "Unknown"}</TableCell>
+                      <TableCell>
+                        <Badge variant="secondary" className="whitespace-nowrap">
+                          {ROLE_LABELS[log.user?.role || ""] || "N/A"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={getStatusVariant(log.status)} className="whitespace-nowrap">
+                          {getStatusLabel(log.status)}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {afterHours ? (
+                            <Badge variant="warning" className="gap-1 whitespace-nowrap">
+                              <AlertTriangle className="h-3 w-3" />
+                              After Hours
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="whitespace-nowrap">
+                              Office Hours
+                            </Badge>
+                          )}
+                          {log.metadata?.method && (
+                            <Badge variant="secondary" className="whitespace-nowrap capitalize">
+                              {String(log.metadata.method).replace("_", " ")}
+                            </Badge>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="font-mono text-xs">
+                        {log.ip_address || "-"}
+                      </TableCell>
+                      <TableCell className="max-w-xs truncate text-sm text-muted-foreground">
+                        {log.reason || "-"}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           )}
