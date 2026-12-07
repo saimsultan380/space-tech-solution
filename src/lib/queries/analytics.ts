@@ -337,14 +337,18 @@ export async function getTodayAttendance(
       uid = userData.user.id;
     }
 
-    const today = new Date().toISOString().split("T")[0];
+    // Current shift record = latest check-in within the last 16h, so an 8 PM PKT
+    // check-in is still "today" at 2 AM when the employee needs to check out.
+    const since = new Date(Date.now() - 16 * 3600000).toISOString();
 
     const { data } = await supabase
       .from("attendance")
       .select("id, check_in, check_out")
       .eq("user_id", uid)
-      .eq("date", today)
-      .single();
+      .gte("check_in", since)
+      .order("check_in", { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
     return data || null;
   } catch (error) {
@@ -435,10 +439,10 @@ function format12HourFields(data: any) {
 function defaultAttendanceSettings() {
   return {
     id: 1,
-    shift_start_time: "09:00:00",
-    late_after_time: "09:15:00",
-    shift_end_time: "18:00:00",
-    checkout_latest_time: "23:00:00",
+    shift_start_time: "20:00:00",
+    late_after_time: "20:10:00",
+    shift_end_time: "05:00:00",
+    checkout_latest_time: "08:00:00",
     checkout_grace_minutes: 0,
     allow_early_checkout: false,
     early_checkout_minutes: 0,
@@ -448,10 +452,10 @@ function defaultAttendanceSettings() {
     auto_leave_type: "casual",
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
-    shift_start_12h: "09:00 AM",
-    late_after_12h: "09:15 AM",
-    shift_end_12h: "06:00 PM",
-    checkout_latest_12h: "11:00 PM",
+    shift_start_12h: "08:00 PM",
+    late_after_12h: "08:10 PM",
+    shift_end_12h: "05:00 AM",
+    checkout_latest_12h: "08:00 AM",
   };
 }
 

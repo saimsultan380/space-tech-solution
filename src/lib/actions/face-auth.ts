@@ -1,7 +1,9 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { createClient as createAdminClient } from "@supabase/supabase-js";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { logLoginAttempt } from "@/lib/actions/login-logs";
 
 interface FaceRegistrationData {
   userId: string;
@@ -13,172 +15,300 @@ interface FaceRegistrationData {
 }
 
 interface FaceAuthAttempt {
-  email: string;
+  email?: string;
   faceDescriptor: number[];
   ipAddress?: string;
   userAgent?: string;
 }
 
+function isValidDescriptor(descriptor: unknown): descriptor is number[] {
+  return (
+    Array.isArray(descriptor) &&
+    descriptor.length === 128 &&
+    descriptor.every((n) => typeof n === "number" && Number.isFinite(n))
+  );
+}
+
+function sanitizeIpForInet(ip?: string | null): string | null {
+  if (!ip) return null;
+  const trimmed = ip.trim();
+  // Basic IPv4 / IPv6 check so PostgreSQL INET column never rejects malformed headers
+  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(trimmed) || /^[0-9a-fA-F:]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
 export async function registerUserFace(data: FaceRegistrationData) {
   const supabase = await createClient();
 
-  // Verify user is authenticated
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user || user.id !== data.userId) {
-    throw new Error("Unauthorized");
+    return { success: false, error: "Unauthorized" };
   }
 
-  // Deactivate any existing face data
-  await supabase
+  if (!isValidDescriptor(data.faceDescriptor)) {
+    return { success: false, error: "Invalid face scan data. Please try capturing again." };
+  }
+
+  const supabaseAdmin = createAdminClient();
+
+  // Deactivate any existing active face data for this user first (partial unique index)
+  const { error: deactivateError } = await supabaseAdmin
     .from("user_face_data")
     .update({ is_active: false })
     .eq("user_id", data.userId)
     .eq("is_active", true);
 
-  // Insert new face data
-  const { data: faceData, error } = await supabase
+  if (deactivateError) {
+    console.error("Failed to deactivate previous face data:", deactivateError);
+    return { success: false, error: "Failed to update existing face enrollment" };
+  }
+
+  const { data: faceData, error } = await supabaseAdmin
     .from("user_face_data")
     .insert({
       user_id: data.userId,
       face_descriptor: data.faceDescriptor,
-      device_info: data.deviceInfo,
+      device_info: data.deviceInfo ?? null,
       is_active: true,
     })
-    .select()
+    .select("id, registered_at")
     .single();
 
-  if (error) {
+  if (error || !faceData) {
     console.error("Failed to register face:", error);
-    throw new Error("Failed to register face data");
+    return { success: false, error: "Failed to save face enrollment" };
   }
 
+  revalidatePath("/dashboard/settings");
   return { success: true, faceId: faceData.id };
 }
 
-export async function authenticateWithFace(data: FaceAuthAttempt) {
-  // Create admin client for authentication bypass
-  const supabaseAdmin = createAdminClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
+export async function authenticateWithFace(data: FaceAuthAttempt): Promise<{
+  success: boolean;
+  error?: string;
+  tokenHash?: string;
+  confidence?: number;
+  user?: {
+    id: string;
+    email: string;
+    full_name: string;
+    role: string;
+  };
+}> {
+  if (!isValidDescriptor(data.faceDescriptor)) {
+    return { success: false, error: "Invalid face scan. Please try again." };
+  }
+
+  const supabaseAdmin = createAdminClient();
+  const normalizedEmail = data.email?.trim().toLowerCase() || "";
 
   try {
-    // Find user by email
-    const { data: userData, error: userError } = await supabaseAdmin
-      .from("users")
-      .select("id, email, full_name, role")
-      .eq("email", data.email)
-      .single();
+    let matchedUser: {
+      id: string;
+      email: string;
+      full_name: string;
+      role: string;
+      is_active: boolean | null;
+    } | null = null;
+    let bestDistance = Infinity;
 
-    if (userError || !userData) {
-      await logFaceAuthAttempt({
-        userId: null,
-        success: false,
-        error: "User not found",
-        ipAddress: data.ipAddress,
-        userAgent: data.userAgent,
-      });
-      return { success: false, error: "User not found" };
+    // Look up the typed email (case-insensitive, exact). If it doesn't match any account
+    // (typo / old email), fall back to face-only matching instead of failing.
+    let userData: {
+      id: string;
+      email: string;
+      full_name: string;
+      role: string;
+      is_active: boolean | null;
+    } | null = null;
+    if (normalizedEmail) {
+      const { data: candidates } = await supabaseAdmin
+        .from("users")
+        .select("id, email, full_name, role, is_active")
+        .is("deleted_at", null)
+        .ilike("email", normalizedEmail.replace(/[\\%_]/g, (c) => `\\${c}`))
+        .limit(1);
+      userData = candidates?.[0] ?? null;
     }
 
-    // Get user's registered face descriptor
-    const { data: faceData, error: faceError } = await supabaseAdmin
-      .from("user_face_data")
-      .select("face_descriptor")
-      .eq("user_id", userData.id)
-      .eq("is_active", true)
-      .single();
+    if (userData) {
+      // 1-to-1 verification for a specific user email
 
-    if (faceError || !faceData) {
-      await logFaceAuthAttempt({
-        userId: userData.id,
-        success: false,
-        error: "No face data registered",
-        ipAddress: data.ipAddress,
-        userAgent: data.userAgent,
-      });
-      return { success: false, error: "Face authentication not set up for this user" };
-    }
-
-    // Compare face descriptors using Euclidean distance
-    const registeredDescriptor = faceData.face_descriptor as number[];
-    const distance = calculateEuclideanDistance(
-      registeredDescriptor,
-      data.faceDescriptor
-    );
-
-    const threshold = 0.6; // Lower is more similar
-    const isMatch = distance < threshold;
-
-    if (isMatch) {
-      // Update last used timestamp
-      await supabaseAdmin
-        .from("user_face_data")
-        .update({ last_used_at: new Date().toISOString() })
-        .eq("user_id", userData.id)
-        .eq("is_active", true);
-
-      // Log successful attempt
-      await logFaceAuthAttempt({
-        userId: userData.id,
-        success: true,
-        confidenceScore: distance,
-        ipAddress: data.ipAddress,
-        userAgent: data.userAgent,
-      });
-
-      // Create session token
-      const { data: sessionData, error: sessionError } = await supabaseAdmin.auth.admin.createUser({
-        email: userData.email,
-        email_confirm: true,
-        user_metadata: {
-          full_name: userData.full_name,
-          role: userData.role,
-        },
-      });
-
-      if (sessionError) {
-        return { success: false, error: "Failed to create session" };
+      if (userData.is_active === false) {
+        await logLoginAttempt({
+          userId: userData.id,
+          status: "blocked_inactive",
+          userAgent: data.userAgent ?? null,
+          reason: "Account inactive during face login",
+        });
+        return { success: false, error: "Your account is inactive. Please contact your administrator." };
       }
 
-      return {
-        success: true,
-        user: {
-          id: userData.id,
-          email: userData.email,
-          full_name: userData.full_name,
-          role: userData.role,
-        },
-        confidence: (1 - distance).toFixed(2), // Convert to percentage
-      };
+      const { data: faceData, error: faceError } = await supabaseAdmin
+        .from("user_face_data")
+        .select("face_descriptor")
+        .eq("user_id", userData.id)
+        .eq("is_active", true)
+        .maybeSingle();
+
+      if (faceError || !faceData || !isValidDescriptor(faceData.face_descriptor)) {
+        await logFaceAuthAttempt({
+          userId: userData.id,
+          success: false,
+          error: "No face data registered",
+          ipAddress: data.ipAddress,
+          userAgent: data.userAgent,
+        });
+        return {
+          success: false,
+          error: "Face unlock is not registered for this account yet. Sign in with password and register your face in Settings → Face Auth.",
+        };
+      }
+
+      bestDistance = calculateEuclideanDistance(faceData.face_descriptor, data.faceDescriptor);
+      const EMAIL_MATCH_THRESHOLD = 0.52;
+
+      if (bestDistance >= EMAIL_MATCH_THRESHOLD) {
+        await logFaceAuthAttempt({
+          userId: userData.id,
+          success: false,
+          confidenceScore: bestDistance,
+          error: "Face not matched",
+          ipAddress: data.ipAddress,
+          userAgent: data.userAgent,
+        });
+        return { success: false, error: "Face did not match. Ensure good lighting and look straight at the camera." };
+      }
+
+      matchedUser = userData;
     } else {
-      // Log failed attempt
-      await logFaceAuthAttempt({
-        userId: userData.id,
-        success: false,
-        confidenceScore: distance,
-        error: "Face not matched",
+      // 1-to-N face unlock across active enrolled users (no email, or email not found)
+      const { data: enrollments, error: enrollErr } = await supabaseAdmin
+        .from("user_face_data")
+        .select("user_id, face_descriptor, user:users(id, email, full_name, role, is_active)")
+        .eq("is_active", true);
+
+      if (enrollErr || !enrollments || enrollments.length === 0) {
+        return {
+          success: false,
+          error: "No faces registered yet. Sign in with your password first and register your face in Settings → Face Auth.",
+        };
+      }
+
+      let secondBestDistance = Infinity;
+      for (const row of enrollments) {
+        if (!isValidDescriptor(row.face_descriptor)) continue;
+        const u = Array.isArray(row.user) ? row.user[0] : row.user;
+        if (!u || u.is_active === false) continue;
+
+        const dist = calculateEuclideanDistance(row.face_descriptor, data.faceDescriptor);
+        if (dist < bestDistance) {
+          secondBestDistance = bestDistance;
+          bestDistance = dist;
+          matchedUser = u;
+        } else if (dist < secondBestDistance) {
+          secondBestDistance = dist;
+        }
+      }
+
+      const QUICK_MATCH_THRESHOLD = 0.46;
+      const AMBIGUITY_MARGIN = 0.05;
+      const unambiguous =
+        secondBestDistance === Infinity || secondBestDistance - bestDistance >= AMBIGUITY_MARGIN;
+
+      if (!matchedUser || bestDistance >= QUICK_MATCH_THRESHOLD || !unambiguous) {
+        await logFaceAuthAttempt({
+          userId: null,
+          success: false,
+          confidenceScore: Number.isFinite(bestDistance) ? bestDistance : undefined,
+          error: !unambiguous ? "Ambiguous match - email required" : "Face not matched",
+          ipAddress: data.ipAddress,
+          userAgent: data.userAgent,
+        });
+        return {
+          success: false,
+          error: !unambiguous
+            ? "Multiple similar profiles detected. Please enter your email and try again."
+            : "Face not recognized. Try entering your email or ensure good lighting.",
+        };
+      }
+    }
+
+    // Update last_used_at
+    await supabaseAdmin
+      .from("user_face_data")
+      .update({ last_used_at: new Date().toISOString() })
+      .eq("user_id", matchedUser.id)
+      .eq("is_active", true);
+
+    // Issue a real one-time Supabase magiclink token hash so browser verifyOtp establishes full session cookies
+    const { data: linkData, error: linkError } = await supabaseAdmin.auth.admin.generateLink({
+      type: "magiclink",
+      email: matchedUser.email,
+    });
+
+    const tokenHash = linkData?.properties?.hashed_token;
+    if (linkError || !tokenHash) {
+      console.error("Failed to generate face auth session link:", linkError);
+      return { success: false, error: "Verified face, but failed to establish login session." };
+    }
+
+    await Promise.all([
+      logFaceAuthAttempt({
+        userId: matchedUser.id,
+        success: true,
+        confidenceScore: bestDistance,
         ipAddress: data.ipAddress,
         userAgent: data.userAgent,
-      });
+      }),
+      logLoginAttempt({
+        userId: matchedUser.id,
+        status: "success",
+        userAgent: data.userAgent ?? null,
+        metadata: { method: "face_unlock", distance: Number(bestDistance.toFixed(4)) },
+      }),
+    ]);
 
-      return { success: false, error: "Face not recognized" };
-    }
+    const confidencePct = Math.min(99, Math.max(60, Math.round((1 - bestDistance / 1.1) * 100)));
+
+    return {
+      success: true,
+      tokenHash,
+      confidence: confidencePct,
+      user: {
+        id: matchedUser.id,
+        email: matchedUser.email,
+        full_name: matchedUser.full_name,
+        role: matchedUser.role,
+      },
+    };
   } catch (error) {
     console.error("Face authentication error:", error);
-    return { success: false, error: "Authentication failed" };
+    return { success: false, error: "Authentication failed. Please try again." };
   }
 }
 
 export async function getUserFaceData(userId: string) {
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
-  const { data, error } = await supabase
+  if (!user || user.id !== userId) {
+    return null;
+  }
+
+  const supabaseAdmin = createAdminClient();
+  const { data, error } = await supabaseAdmin
     .from("user_face_data")
     .select("id, registered_at, last_used_at, is_active")
     .eq("user_id", userId)
     .eq("is_active", true)
-    .single();
+    .maybeSingle();
 
   if (error) return null;
   return data;
@@ -187,12 +317,15 @@ export async function getUserFaceData(userId: string) {
 export async function deleteFaceData(userId: string) {
   const supabase = await createClient();
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user || user.id !== userId) {
     throw new Error("Unauthorized");
   }
 
-  const { error } = await supabase
+  const supabaseAdmin = createAdminClient();
+  const { error } = await supabaseAdmin
     .from("user_face_data")
     .delete()
     .eq("user_id", userId);
@@ -201,30 +334,32 @@ export async function deleteFaceData(userId: string) {
     throw new Error("Failed to delete face data");
   }
 
+  revalidatePath("/dashboard/settings");
   return { success: true };
 }
 
 export async function getFaceAuthLogs(userId: string, limit: number = 20) {
   const supabase = await createClient();
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user) {
     throw new Error("Unauthorized");
   }
 
-  // Check if super admin or own logs
-  const isSuperAdmin = await supabase
+  const supabaseAdmin = createAdminClient();
+  const { data: requester } = await supabaseAdmin
     .from("users")
     .select("role")
     .eq("id", user.id)
-    .single()
-    .then(({ data }) => data?.role === "super_admin");
+    .maybeSingle();
 
-  if (!isSuperAdmin && user.id !== userId) {
+  if (requester?.role !== "super_admin" && user.id !== userId) {
     throw new Error("Unauthorized");
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from("face_auth_logs")
     .select("*")
     .eq("user_id", userId)
@@ -238,7 +373,6 @@ export async function getFaceAuthLogs(userId: string, limit: number = 20) {
   return data;
 }
 
-// Helper functions
 function calculateEuclideanDistance(a: number[], b: number[]): number {
   if (a.length !== b.length) {
     throw new Error("Descriptors must have the same length");
@@ -246,7 +380,8 @@ function calculateEuclideanDistance(a: number[], b: number[]): number {
 
   let sum = 0;
   for (let i = 0; i < a.length; i++) {
-    sum += Math.pow(a[i] - b[i], 2);
+    const diff = a[i] - b[i];
+    sum += diff * diff;
   }
 
   return Math.sqrt(sum);
@@ -260,17 +395,17 @@ async function logFaceAuthAttempt(data: {
   ipAddress?: string;
   userAgent?: string;
 }) {
-  const supabaseAdmin = createAdminClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  await supabaseAdmin.from("face_auth_logs").insert({
-    user_id: data.userId,
-    success: data.success,
-    confidence_score: data.confidenceScore,
-    error_message: data.error,
-    ip_address: data.ipAddress,
-    user_agent: data.userAgent,
-  });
+  try {
+    const supabaseAdmin = createAdminClient();
+    await supabaseAdmin.from("face_auth_logs").insert({
+      user_id: data.userId,
+      success: data.success,
+      confidence_score: data.confidenceScore ?? null,
+      error_message: data.error ?? null,
+      ip_address: sanitizeIpForInet(data.ipAddress),
+      user_agent: data.userAgent ?? null,
+    });
+  } catch (err) {
+    console.error("Failed to write face_auth_logs:", err);
+  }
 }

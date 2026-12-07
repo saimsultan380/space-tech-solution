@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { getOfficeHoursSettings, getServerTime } from "@/lib/actions/office-hours";
+import { canAccessDashboard, getOfficeHoursSettings, getServerTime } from "@/lib/actions/office-hours";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Clock, LogOut, RefreshCw, AlertCircle } from "@/components/ui/icons";
@@ -36,13 +36,21 @@ export default async function BlockedHoursPage({
     redirect("/dashboard");
   }
 
+  const reason = params.reason || "hours";
+
+  // If office hours have opened (or temporary access was granted), send user straight to dashboard
+  if (reason !== "inactive") {
+    const access = await canAccessDashboard(user.id, userData?.role || "sales_agent");
+    if (access.allowed) {
+      redirect("/dashboard");
+    }
+  }
+
   // Get office hours settings and server time
   const [settings, serverTime] = await Promise.all([
     getOfficeHoursSettings(),
     getServerTime(),
   ]);
-
-  const reason = params.reason || "hours";
 
   // Format time for display (12-hour format)
   const formatTime = (time: string) => {

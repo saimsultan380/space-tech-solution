@@ -1,79 +1,44 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Camera, Check, X, Loader2, AlertTriangle, Scan } from "@/components/ui/icons";
-import { loadFaceModels, detectFaceDescriptor } from "@/lib/services/face-recognition";
+import {
+  loadFaceModels,
+  captureAveragedFaceDescriptor,
+  describeCameraError,
+} from "@/lib/services/face-recognition";
 import { registerUserFace, getUserFaceData, deleteFaceData } from "@/lib/actions/face-auth";
+import { formatDateTime } from "@/lib/utils";
 
 interface FaceRegistrationProps {
   userId: string;
 }
 
+interface EnrolledFaceInfo {
+  id: string;
+  registered_at: string;
+  last_used_at: string | null;
+  is_active: boolean;
+}
+
 export function FaceRegistration({ userId }: FaceRegistrationProps) {
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [startingCamera, setStartingCamera] = useState(false);
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
   const [capturing, setCapturing] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [hasFaceData, setHasFaceData] = useState(false);
-  const [faceInfo, setFaceInfo] = useState<any>(null);
+  const [faceInfo, setFaceInfo] = useState<EnrolledFaceInfo | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
-  useEffect(() => {
-    checkExistingFaceData();
-    loadModels();
-
-    return () => {
-      stopCamera();
-    };
-  }, []);
-
-  const loadModels = async () => {
-    setIsLoading(true);
-    const loaded = await loadFaceModels();
-    setModelsLoaded(loaded);
-    setIsLoading(false);
-    
-    if (!loaded) {
-      setMessage({ type: "error", text: "Failed to load face recognition models" });
-    }
-  };
-
-  const checkExistingFaceData = async () => {
-    try {
-      const data = await getUserFaceData(userId);
-      if (data) {
-        setHasFaceData(true);
-        setFaceInfo(data);
-      }
-    } catch (error) {
-      console.error("Error checking face data:", error);
-    }
-  };
-
-  const startCamera = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: 640, height: 480, facingMode: "user" },
-      });
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        streamRef.current = stream;
-        setCameraActive(true);
-        setMessage(null);
-      }
-    } catch (error) {
-      console.error("Camera error:", error);
-      setMessage({ type: "error", text: "Failed to access camera. Please allow camera permissions." });
-    }
-  };
-
-  const stopCamera = () => {
+  const stopCamera = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
@@ -81,7 +46,118 @@ export function FaceRegistration({ userId }: FaceRegistrationProps) {
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    setVideoReady(false);
     setCameraActive(false);
+  }, []);
+
+  const checkExistingFaceData = useCallback(async () => {
+    try {
+      const data = await getUserFaceData(userId);
+      if (data) {
+        setHasFaceData(true);
+        setFaceInfo(data as EnrolledFaceInfo);
+      } else {
+        setHasFaceData(false);
+        setFaceInfo(null);
+      }
+    } catch (error) {
+      console.error("Error checking face data:", error);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      setIsLoading(true);
+      const [, loaded] = await Promise.all([checkExistingFaceData(), loadFaceModels()]);
+      if (!mounted) return;
+      setModelsLoaded(loaded);
+      setIsLoading(false);
+      if (!loaded) {
+        setMessage({
+          type: "error",
+          text: "Failed to load face recognition models. Please refresh the page and try again.",
+        });
+      }
+    })();
+
+    return () => {
+      mounted = false;
+      stopCamera();
+    };
+  }, [checkExistingFaceData, stopCamera]);
+
+  // Attach MediaStream AFTER the <video> element mounts in the DOM
+  useEffect(() => {
+    if (!cameraActive || !streamRef.current || !videoRef.current) return;
+
+    const video = videoRef.current;
+    video.srcObject = streamRef.current;
+
+    const handleLoaded = () => {
+      video
+        .play()
+        .then(() => setVideoReady(true))
+        .catch(() => setVideoReady(true));
+    };
+
+    if (video.readyState >= 2) {
+      handleLoaded();
+    } else {
+      video.addEventListener("loadedmetadata", handleLoaded);
+    }
+
+    return () => {
+      video.removeEventListener("loadedmetadata", handleLoaded);
+    };
+  }, [cameraActive]);
+
+  const startCamera = async () => {
+    setMessage(null);
+    setConfirmingDelete(false);
+
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      setMessage({
+        type: "error",
+        text: "Camera access requires HTTPS or localhost. Please open the app over https://.",
+      });
+      return;
+    }
+
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setMessage({
+        type: "error",
+        text: "Your browser does not support webcam access.",
+      });
+      return;
+    }
+
+    setStartingCamera(true);
+    try {
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+          audio: false,
+        });
+      } catch (firstErr) {
+        const errName = firstErr instanceof DOMException ? firstErr.name : "";
+        if (errName === "OverconstrainedError" || errName === "ConstraintNotSatisfiedError") {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        } else {
+          throw firstErr;
+        }
+      }
+
+      streamRef.current = stream;
+      setVideoReady(false);
+      setCameraActive(true);
+    } catch (error) {
+      console.error("Camera error:", error);
+      setMessage({ type: "error", text: describeCameraError(error) });
+    } finally {
+      setStartingCamera(false);
+    }
   };
 
   const captureFace = async () => {
@@ -91,15 +167,16 @@ export function FaceRegistration({ userId }: FaceRegistrationProps) {
     setMessage(null);
 
     try {
-      const descriptor = await detectFaceDescriptor(videoRef.current);
+      const descriptor = await captureAveragedFaceDescriptor(videoRef.current, 3);
 
       if (!descriptor) {
-        setMessage({ type: "error", text: "No face detected. Please ensure your face is clearly visible." });
-        setCapturing(false);
+        setMessage({
+          type: "error",
+          text: "No clear face detected. Center your face inside the circle in good lighting and try again.",
+        });
         return;
       }
 
-      // Register face
       const result = await registerUserFace({
         userId,
         faceDescriptor: Array.from(descriptor),
@@ -110,33 +187,36 @@ export function FaceRegistration({ userId }: FaceRegistrationProps) {
       });
 
       if (result.success) {
-        setMessage({ type: "success", text: "Face registered successfully!" });
-        setHasFaceData(true);
         stopCamera();
         await checkExistingFaceData();
+        setMessage({
+          type: "success",
+          text: "Face unlock registered! You can now sign in from the Face Login screen.",
+        });
       } else {
-        setMessage({ type: "error", text: "Failed to register face. Please try again." });
+        setMessage({
+          type: "error",
+          text: result.error || "Failed to register face. Please try again.",
+        });
       }
     } catch (error) {
       console.error("Capture error:", error);
-      setMessage({ type: "error", text: "An error occurred. Please try again." });
+      setMessage({ type: "error", text: "An error occurred while saving your face scan. Please try again." });
     } finally {
       setCapturing(false);
     }
   };
 
   const handleDeleteFace = async () => {
-    if (!confirm("Are you sure you want to remove face authentication? You'll need to re-register to use this feature.")) {
-      return;
-    }
-
     setIsLoading(true);
+    setMessage(null);
     try {
       await deleteFaceData(userId);
       setHasFaceData(false);
       setFaceInfo(null);
+      setConfirmingDelete(false);
       setMessage({ type: "success", text: "Face authentication removed successfully." });
-    } catch (error) {
+    } catch {
       setMessage({ type: "error", text: "Failed to remove face data." });
     } finally {
       setIsLoading(false);
@@ -148,95 +228,130 @@ export function FaceRegistration({ userId }: FaceRegistrationProps) {
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Scan className="h-5 w-5" />
-          Face Authentication
+          Face Unlock Settings
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          Register your face for quick and secure login
+          Register your face for fast biometric login without typing your password
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
-        {/* Status Messages */}
         {message && (
           <div
-            className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${
+            className={`flex items-start gap-2 rounded-lg border p-3 text-sm ${
               message.type === "success"
                 ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                 : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
             }`}
           >
             {message.type === "success" ? (
-              <Check className="h-4 w-4" />
+              <Check className="mt-0.5 h-4 w-4 shrink-0" />
             ) : (
-              <AlertTriangle className="h-4 w-4" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             )}
             <span>{message.text}</span>
           </div>
         )}
 
-        {/* Existing Face Data Info */}
         {hasFaceData && faceInfo && (
-          <div className="rounded-lg border border-primary/20 bg-primary/5 p-4">
-            <div className="flex items-start justify-between">
+          <div className="rounded-lg border border-primary/20 bg-primary/5 p-4 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-foreground flex items-center gap-2">
                   <Check className="h-4 w-4 text-primary" />
-                  Face Authentication Active
+                  Face Unlock Enabled
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Registered: {new Date(faceInfo.registered_at).toLocaleDateString()}
+                  Registered: {formatDateTime(faceInfo.registered_at)}
                 </p>
                 {faceInfo.last_used_at && (
                   <p className="text-xs text-muted-foreground">
-                    Last used: {new Date(faceInfo.last_used_at).toLocaleDateString()}
+                    Last used: {formatDateTime(faceInfo.last_used_at)}
                   </p>
                 )}
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleDeleteFace}
-                disabled={isLoading}
-                className="text-destructive hover:bg-destructive/10"
-              >
-                <X className="h-4 w-4 mr-1" />
-                Remove
-              </Button>
+              {!confirmingDelete ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setConfirmingDelete(true)}
+                  disabled={isLoading || cameraActive}
+                  className="text-destructive hover:bg-destructive/10"
+                >
+                  <X className="h-4 w-4 mr-1" />
+                  Remove
+                </Button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={handleDeleteFace}
+                    disabled={isLoading}
+                  >
+                    Confirm Remove
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setConfirmingDelete(false)}
+                    disabled={isLoading}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
         )}
 
-        {/* Camera View */}
         {cameraActive && (
-          <div className="relative aspect-video overflow-hidden rounded-lg border border-border bg-black">
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              className="h-full w-full object-cover"
-            />
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="h-48 w-48 rounded-full border-4 border-primary/50" />
+          <div className="space-y-3">
+            <div className="relative aspect-video overflow-hidden rounded-lg border border-border bg-black">
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                className="h-full w-full -scale-x-100 object-cover"
+              />
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <div className="h-48 w-48 rounded-full border-4 border-primary/60 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+              </div>
+              {(!videoReady || capturing) && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/50 text-white">
+                  <div className="text-center">
+                    <Loader2 className="mx-auto mb-2 h-7 w-7 animate-spin" />
+                    <p className="text-xs font-medium">
+                      {capturing ? "Scanning and verifying face..." : "Starting camera..."}
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="absolute bottom-4 left-0 right-0 flex justify-center gap-2">
+
+            <div className="flex justify-center gap-2">
               <Button
+                type="button"
                 onClick={captureFace}
-                disabled={capturing}
+                disabled={capturing || !videoReady}
                 size="lg"
-                className="shadow-lg"
               >
                 {capturing ? (
                   <Loader2 className="h-5 w-5 animate-spin mr-2" />
                 ) : (
                   <Camera className="h-5 w-5 mr-2" />
                 )}
-                {capturing ? "Capturing..." : "Capture Face"}
+                {capturing ? "Capturing..." : "Capture & Save Face"}
               </Button>
               <Button
+                type="button"
                 onClick={stopCamera}
                 variant="outline"
                 size="lg"
-                className="shadow-lg"
+                disabled={capturing}
               >
                 <X className="h-5 w-5 mr-2" />
                 Cancel
@@ -245,38 +360,31 @@ export function FaceRegistration({ userId }: FaceRegistrationProps) {
           </div>
         )}
 
-        {/* Action Buttons */}
         {!cameraActive && (
           <div className="space-y-2">
-            {!hasFaceData && (
-              <Button
-                onClick={startCamera}
-                disabled={isLoading || !modelsLoaded}
-                className="w-full"
-              >
-                {isLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                ) : (
-                  <Camera className="h-4 w-4 mr-2" />
-                )}
-                {isLoading ? "Loading..." : "Register Face"}
-              </Button>
-            )}
-
-            {hasFaceData && (
-              <Button
-                onClick={startCamera}
-                disabled={isLoading || !modelsLoaded}
-                variant="outline"
-                className="w-full"
-              >
+            <Button
+              type="button"
+              onClick={startCamera}
+              disabled={isLoading || startingCamera || !modelsLoaded}
+              variant={hasFaceData ? "outline" : "default"}
+              className="w-full"
+            >
+              {isLoading || startingCamera ? (
+                <Loader2 className="h-4 w-4 animate-spin mr-2" />
+              ) : (
                 <Camera className="h-4 w-4 mr-2" />
-                Re-register Face
-              </Button>
-            )}
+              )}
+              {isLoading
+                ? "Loading Face Models..."
+                : startingCamera
+                  ? "Opening Camera..."
+                  : hasFaceData
+                    ? "Re-register Face"
+                    : "Register Face"}
+            </Button>
 
             <p className="text-xs text-center text-muted-foreground">
-              Make sure you're in a well-lit area and looking directly at the camera
+              Position yourself in a well-lit area, look straight at your camera, and allow browser camera permission when prompted.
             </p>
           </div>
         )}

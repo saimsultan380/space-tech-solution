@@ -3,6 +3,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createNotification } from "@/lib/actions/notifications";
 import { revalidatePath } from "next/cache";
+import { getShiftPosition, getShiftWindow } from "@/lib/attendance-shift";
 
 interface AttendanceSettings {
   shift_start_time: string;
@@ -61,10 +62,10 @@ async function getAttendanceSettingsAdmin(): Promise<AttendanceSettings> {
   }
 
   return data || {
-    shift_start_time: "09:00:00",
-    late_after_time: "09:15:00",
-    shift_end_time: "18:00:00",
-    checkout_latest_time: "23:00:00",
+    shift_start_time: "20:00:00",
+    late_after_time: "20:10:00",
+    shift_end_time: "05:00:00",
+    checkout_latest_time: "08:00:00",
     checkout_grace_minutes: 0,
     allow_early_checkout: false,
     early_checkout_minutes: 0,
@@ -75,48 +76,11 @@ async function getAttendanceSettingsAdmin(): Promise<AttendanceSettings> {
   };
 }
 
-function getAppTimeZone() {
-  return process.env.APP_TIMEZONE || "America/New_York";
-}
-
-function getNowInTimeZone() {
-  const tz = getAppTimeZone();
-  try {
-    if (!tz) {
-      const now = new Date();
-      return {
-        minutes: now.getHours() * 60 + now.getMinutes(),
-        dateISO: now.toISOString().split("T")[0],
-      };
-    }
-
-    const dtf = new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
-    const parts = dtf.formatToParts(new Date());
-    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-    const year = get("year");
-    const month = get("month");
-    const day = get("day");
-    const hour = Number(get("hour"));
-    const minute = Number(get("minute"));
-    return {
-      minutes: hour * 60 + minute,
-      dateISO: `${year}-${month}-${day}`,
-    };
-  } catch {
-    const now = new Date();
-    return {
-      minutes: now.getHours() * 60 + now.getMinutes(),
-      dateISO: now.toISOString().split("T")[0],
-    };
-  }
+function getNowInTimeZone(settings: AttendanceSettings) {
+  // PKT + overnight aware: at 2 AM the active shift is the previous evening's shift,
+  // and `minutes` is relative to that shift date's midnight (e.g. 2 AM -> 1560).
+  const { shiftDate, relMinutes } = getShiftPosition(new Date(), settings);
+  return { minutes: relMinutes, dateISO: shiftDate };
 }
 
 export async function processAttendanceNotifications(): Promise<{
@@ -126,8 +90,8 @@ export async function processAttendanceNotifications(): Promise<{
 }> {
   const supabase = createAdminClient();
   const settings = await getAttendanceSettingsAdmin();
-  const { dateISO: today, minutes: currentMinutes } = getNowInTimeZone();
-  const lateAfterMinutes = toMinutes(settings.late_after_time);
+  const { dateISO: today, minutes: currentMinutes } = getNowInTimeZone(settings);
+  const lateAfterMinutes = getShiftWindow(settings).lateRel;
   
   const result = {
     notificationsSent: 0,
@@ -288,7 +252,7 @@ export async function getAbsentUsersForToday(): Promise<{
 }> {
   const supabase = createAdminClient();
   const settings = await getAttendanceSettingsAdmin();
-  const today = new Date().toISOString().split("T")[0];
+  const today = getNowInTimeZone(settings).dateISO;
 
   const { data: activeUsers } = await supabase
     .from("users")

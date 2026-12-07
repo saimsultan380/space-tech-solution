@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { requireAuth } from "@/lib/auth";
 import { getAttendanceSettings } from "@/lib/actions/attendance-settings";
+import { getShiftPosition, getShiftWindow } from "@/lib/attendance-shift";
 
 export interface DailyWorkTrend {
   date: string;
@@ -57,8 +58,7 @@ export async function getPerformanceAnalytics(
   const isSuperAdmin = currentUser.role === "super_admin";
 
   const settings = await getAttendanceSettings();
-  const shiftStartMinutes = parseTimeToMinutes(settings.shift_start_time || "09:00");
-  const graceMinutes = settings.checkout_grace_minutes ?? 15;
+  const onTimeLimitRel = getShiftWindow(settings).lateRel;
 
   // Last 30 days window
   const now = new Date();
@@ -118,10 +118,8 @@ export async function getPerformanceAnalytics(
       }
       totalHours += hoursWorked;
 
-      // Check on-time punctuality
-      const checkInDate = new Date(rec.check_in);
-      const checkInMinutes = checkInDate.getHours() * 60 + checkInDate.getMinutes();
-      if (checkInMinutes <= shiftStartMinutes + graceMinutes) {
+      // Check on-time punctuality (PKT, overnight aware)
+      if (getShiftPosition(rec.check_in, settings).relMinutes <= onTimeLimitRel) {
         onTimeDays++;
       }
     }
@@ -262,8 +260,7 @@ export async function getPerformanceAnalytics(
           userTotalHours += 8.0;
         }
         if (r.check_in) {
-          const m = new Date(r.check_in).getHours() * 60 + new Date(r.check_in).getMinutes();
-          if (m <= shiftStartMinutes + graceMinutes) userOnTime++;
+          if (getShiftPosition(r.check_in, settings).relMinutes <= onTimeLimitRel) userOnTime++;
         }
       }
 

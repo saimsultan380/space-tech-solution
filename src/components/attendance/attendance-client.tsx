@@ -20,7 +20,15 @@ import { parsePageSize } from "@/lib/page-size";
 import { TableLoadingOverlay } from "@/components/ui/table-loading-overlay";
 import { TableDataExport } from "@/components/ui/table-data-export";
 import { formatDate, formatDateTime, cn } from "@/lib/utils";
-import { ROLE_LABELS, APP_TIMEZONE } from "@/lib/constants";
+import { ROLE_LABELS } from "@/lib/constants";
+import {
+  formatHoursMinutes,
+  getPktParts,
+  getShiftPosition,
+  getShiftWindow,
+  isLateCheckIn,
+  workedMinutes,
+} from "@/lib/attendance-shift";
 import type { AttendanceSettings, UserRole, Leave } from "@/lib/types";
 import { Clock, CalendarDays, Users, TrendingUp, ListFilter, Bot } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
@@ -110,7 +118,7 @@ export function AttendanceClient({
     });
   };
 
-  const currentMonth = new Date().toISOString().slice(0, 7);
+  const currentMonth = getPktParts().date.slice(0, 7);
   const monthParam = searchParams.get("month") ?? currentMonth;
   const roleFilter = (searchParams.get("role") as UserRole | "all") || "all";
   const selectedEmployeeId = searchParams.get("user_id") || "all";
@@ -241,46 +249,52 @@ export function AttendanceClient({
   };
 
 
-  const getLocalISODate = () => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, "0");
-    const d = String(now.getDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
-  };
-
-  const today = getLocalISODate();
-  const currentMinutes = new Date().getHours() * 60 + new Date().getMinutes();
-
-  const toMinutesFromTimeString = (time: string) => {
-    const [h = "0", m = "0"] = time.split(":");
-    return Number(h) * 60 + Number(m);
-  };
-
-  const shiftEndMinutes = toMinutesFromTimeString(attendanceSettings.shift_end_time);
-  const latestCheckOutMinutes =
-    (attendanceSettings.checkout_grace_minutes ?? 0) > 0
-      ? Math.min(24 * 60 - 1, shiftEndMinutes + Math.max(0, attendanceSettings.checkout_grace_minutes))
-      : toMinutesFromTimeString(attendanceSettings.checkout_latest_time);
+  // PKT, overnight-aware "now": at 2 AM the active shift is the previous evening's shift.
+  const shiftWindow = getShiftWindow(attendanceSettings);
+  const nowPosition = getShiftPosition(new Date(), attendanceSettings);
+  const today = nowPosition.shiftDate;
+  const currentMinutes = nowPosition.relMinutes;
+  const latestCheckOutMinutes = shiftWindow.latestCheckOutRel;
 
   const calculateHours = (checkIn: string, checkOut: string | null, date: string) => {
     if (!checkOut) {
       if (date !== today) return "0:00";
       return currentMinutes > latestCheckOutMinutes ? "0:00" : "In progress";
     }
-    const diff = new Date(checkOut).getTime() - new Date(checkIn).getTime();
-    const hours = Math.floor(diff / 3600000);
-    const minutes = Math.floor((diff % 3600000) / 60000);
-    return `${hours}:${String(minutes).padStart(2, "0")}`;
+    return formatHoursMinutes(workedMinutes(checkIn, checkOut));
   };
 
-  const toMinutesFromTime = (time: string) => {
-    const [h = "0", m = "0"] = time.split(":");
-    return Number(h) * 60 + Number(m);
-  };
-
-  const shiftStartMinutes = toMinutesFromTime(attendanceSettings.shift_start_time);
-  const lateAfterMinutes = toMinutesFromTime(attendanceSettings.late_after_time);
+  // Accumulated shift hours per employee for the rows currently shown
+  // (respects month, date range, role and employee filters).
+  const accumulated = new Map<
+    string,
+    { userId: string; name: string; role: string; minutes: number; days: number; open: number }
+  >();
+  filtered.forEach((row) => {
+    if (row.isLeaveOnly || !row.check_in || !row.user?.id) return;
+    const entry = accumulated.get(row.user.id) ?? {
+      userId: row.user.id,
+      name: row.user.full_name,
+      role: row.user.role,
+      minutes: 0,
+      days: 0,
+      open: 0,
+    };
+    entry.days += 1;
+    if (row.check_out) entry.minutes += workedMinutes(row.check_in, row.check_out);
+    else entry.open += 1;
+    accumulated.set(row.user.id, entry);
+  });
+  const accumulatedList = Array.from(accumulated.values()).sort((a, b) => b.minutes - a.minutes);
+  const accumulatedTotalMinutes = accumulatedList.reduce((sum, e) => sum + e.minutes, 0);
+  const getAccumulatedFor = (userId?: string) =>
+    userId && accumulated.has(userId)
+      ? formatHoursMinutes(accumulated.get(userId)!.minutes)
+      : "0:00";
+  const accumulatedRangeLabel =
+    startDateFilter || endDateFilter
+      ? formatDateRange()
+      : formatDate(`${monthParam}-01`).replace(/ \d+,/, "");
 
   const getLateStatus = (record: DailyRow) => {
     const dayOfWeek = new Date(record.date + "T00:00:00").getDay();
@@ -306,30 +320,9 @@ export function AttendanceClient({
       return { label: "Absent", variant: "destructive" as const };
     }
 
-    // Extract time in the app's timezone (same as what formatDateTime displays)
-    const checkInDate = new Date(record.check_in);
-    
-    try {
-      const dtf = new Intl.DateTimeFormat("en-US", {
-        timeZone: APP_TIMEZONE,
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-      });
-      const parts = dtf.formatToParts(checkInDate);
-      const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "0");
-      const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
-      const checkInMinutes = hour * 60 + minute;
-
-      if (checkInMinutes > lateAfterMinutes) {
-        return { label: "Late", variant: "warning" as const };
-      }
-    } catch {
-      // Fallback to local time if timezone parsing fails
-      const checkInMinutes = checkInDate.getHours() * 60 + checkInDate.getMinutes();
-      if (checkInMinutes > lateAfterMinutes) {
-        return { label: "Late", variant: "warning" as const };
-      }
+    // PKT + overnight aware: late only after `late_after_time` (e.g. 8:10 PM).
+    if (isLateCheckIn(record.check_in, attendanceSettings)) {
+      return { label: "Late", variant: "warning" as const };
     }
 
     return { label: "On Time", variant: "success" as const };
@@ -721,6 +714,7 @@ export function AttendanceClient({
                       "Check In",
                       "Check Out",
                       "Shift Hours",
+                      "Accumulated Hours",
                       "Late Status",
                     ]}
                     rows={filtered.map((record, index) => {
@@ -743,6 +737,7 @@ export function AttendanceClient({
                         leaveOnly
                           ? "0:00"
                           : calculateHours(record.check_in, record.check_out, record.date),
+                        getAccumulatedFor(record.user?.id),
                         lateStatus.label,
                       ];
                     })}
@@ -754,6 +749,47 @@ export function AttendanceClient({
             </CardHeader>
             <CardContent className="relative">
               <TableLoadingOverlay isLoading={isPending} />
+              {accumulatedList.length > 0 && (
+                <div className="mb-4 rounded-lg border bg-muted/30 p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold">Accumulated Shift Hours</p>
+                      <p className="text-xs text-muted-foreground">
+                        {accumulatedRangeLabel} · completed shifts only (check-in to check-out, PKT)
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-xl font-bold">{formatHoursMinutes(accumulatedTotalMinutes)}</p>
+                      <p className="text-xs text-muted-foreground">total for {accumulatedList.length} employee{accumulatedList.length !== 1 ? "s" : ""}</p>
+                    </div>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    {accumulatedList.map((e) => (
+                      <button
+                        key={e.userId}
+                        type="button"
+                        onClick={() =>
+                          userRole === "super_admin" &&
+                          updateFilters({ user_id: selectedEmployeeId === e.userId ? "all" : e.userId, daily_page: 1 })
+                        }
+                        className={cn(
+                          "flex items-center justify-between rounded-md border bg-card px-3 py-2 text-left",
+                          selectedEmployeeId === e.userId && "border-primary ring-1 ring-primary/40",
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">{e.name}</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {ROLE_LABELS[e.role] || e.role} · {e.days} day{e.days !== 1 ? "s" : ""}
+                            {e.open > 0 ? ` · ${e.open} no checkout` : ""}
+                          </p>
+                        </div>
+                        <span className="ml-2 shrink-0 text-sm font-bold">{formatHoursMinutes(e.minutes)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               {filtered.length === 0 ? (
                 <EmptyState title="No attendance records" description="Records will appear here" />
               ) : (
@@ -769,6 +805,7 @@ export function AttendanceClient({
                       <TableHead>Check In</TableHead>
                       <TableHead>Check Out</TableHead>
                       <TableHead>Shift Hours</TableHead>
+                      <TableHead>Accumulated</TableHead>
                       <TableHead>Late Status</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -809,6 +846,9 @@ export function AttendanceClient({
                             {leaveOnly
                               ? "0:00"
                               : calculateHours(record.check_in, record.check_out, record.date)}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap font-semibold">
+                            {leaveOnly ? "-" : getAccumulatedFor(record.user?.id)}
                           </TableCell>
                           <TableCell>
                             <Badge variant={lateStatus.variant} className={lateStatus.showBot ? "gap-1" : ""}>

@@ -9,6 +9,14 @@ import { cache } from "react";
 import { notifySuperAdmins, createNotification } from "@/lib/actions/notifications";
 import { getAttendanceSettings } from "@/lib/actions/attendance-settings";
 import type { AppUser } from "@/lib/types";
+import {
+  OPEN_SHIFT_LOOKBACK_HOURS,
+  formatTime12h,
+  getPktParts,
+  getShiftPosition,
+  getShiftWindow,
+  relMinutesForShiftDate,
+} from "@/lib/attendance-shift";
 
 interface RawAttendanceRow {
   id: string;
@@ -22,53 +30,8 @@ interface RawAttendanceRow {
 
 
 
-function toMinutesFromTimeString(time: string) {
-  const [h = "0", m = "0"] = time.split(":");
-  return Number(h) * 60 + Number(m);
-}
-
-function getAppTimeZone() {
-  return process.env.APP_TIMEZONE || "America/New_York";
-}
-
-function getNowInTimeZone() {
-  const tz = getAppTimeZone();
-  try {
-    if (!tz) {
-      const now = new Date();
-      return {
-        minutes: now.getHours() * 60 + now.getMinutes(),
-        dateISO: now.toISOString().split("T")[0],
-      };
-    }
-
-    const dtf = new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
-    const parts = dtf.formatToParts(new Date());
-    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-    const year = get("year");
-    const month = get("month");
-    const day = get("day");
-    const hour = Number(get("hour"));
-    const minute = Number(get("minute"));
-    return {
-      minutes: hour * 60 + minute,
-      dateISO: `${year}-${month}-${day}`,
-    };
-  } catch {
-    const now = new Date();
-    return {
-      minutes: now.getHours() * 60 + now.getMinutes(),
-      dateISO: now.toISOString().split("T")[0],
-    };
-  }
+function lookbackIso(now: Date = new Date()) {
+  return new Date(now.getTime() - OPEN_SHIFT_LOOKBACK_HOURS * 3600000).toISOString();
 }
 
 export async function getAttendance(filters?: {
@@ -140,16 +103,23 @@ export async function checkIn() {
   try {
     const user = await requireAuth();
     const supabase = await createClient();
-    const { dateISO: today, minutes: currentMinutes } = getNowInTimeZone();
     const settings = await getAttendanceSettings();
-    const shiftStartMinutes = toMinutesFromTimeString(settings.shift_start_time);
-    const latestCheckInMinutes = toMinutesFromTimeString(settings.checkout_latest_time);
+    const now = new Date();
+    // Shift date in PKT (overnight aware: 2 AM belongs to the previous evening's shift).
+    const { shiftDate: today, relMinutes } = getShiftPosition(now, settings);
+    const window = getShiftWindow(settings);
 
-    if (currentMinutes < shiftStartMinutes) {
-      return { ok: false, error: `Check-in is not available yet. Check-in opens at ${settings.shift_start_12h}.` };
+    if (relMinutes < window.earliestCheckInRel) {
+      return {
+        ok: false,
+        error: `Check-in is not available yet. Check-in opens at ${formatTime12h(window.earliestCheckInRel)} (PKT).`,
+      };
     }
-    if (currentMinutes > latestCheckInMinutes) {
-      return { ok: false, error: `Check-in window has closed. Check-in was available until ${settings.checkout_latest_12h}.` };
+    if (relMinutes > window.endRel) {
+      return {
+        ok: false,
+        error: `Shift has ended. Check-in was available until ${formatTime12h(window.endRel)} (PKT).`,
+      };
     }
 
     const { data: existing, error: existingError } = await supabase
@@ -157,21 +127,20 @@ export async function checkIn() {
       .select("id")
       .eq("user_id", user.id)
       .eq("date", today)
-      .single();
+      .maybeSingle();
 
-    // Supabase returns an error when `.single()` finds no rows; treat that as "not existing".
-    if (existingError && existingError.code !== "PGRST116") {
+    if (existingError) {
       return { ok: false, error: existingError.message };
     }
 
     if (existing) {
-      return { ok: false, error: "You have already checked in today" };
+      return { ok: false, error: "You have already checked in for this shift" };
     }
 
     const { error } = await supabase.from("attendance").insert({
       user_id: user.id,
       date: today,
-      check_in: new Date().toISOString(),
+      check_in: now.toISOString(),
     });
 
     if (error) return { ok: false, error: error.message };
@@ -194,51 +163,50 @@ export async function checkOut() {
   try {
     const user = await requireAuth();
     const supabase = await createClient();
-    const { dateISO: today, minutes: currentMinutes } = getNowInTimeZone();
     const settings = await getAttendanceSettings();
-    const shiftEndMinutes = toMinutesFromTimeString(settings.shift_end_time);
-    const computedLatestCheckOutMinutes =
-      (settings.checkout_grace_minutes ?? 0) > 0
-        ? Math.min(24 * 60 - 1, shiftEndMinutes + Math.max(0, settings.checkout_grace_minutes))
-        : toMinutesFromTimeString(settings.checkout_latest_time);
+    const now = new Date();
+    const window = getShiftWindow(settings);
 
-    const earliestAllowedMinutes =
-      settings.allow_early_checkout
-        ? Math.max(0, shiftEndMinutes - Math.max(0, settings.early_checkout_minutes ?? 0))
-        : shiftEndMinutes;
-
-    if (currentMinutes < earliestAllowedMinutes) {
-      return { ok: false, error: `Check-out is not available yet. You can checkout after ${settings.shift_end_12h}.` };
-    }
-    if (currentMinutes > computedLatestCheckOutMinutes) {
-      return { ok: false, error: `Check-out window has closed. Checkout was available until ${settings.checkout_latest_12h}.` };
-    }
-
+    // Find the latest check-in of the current shift (works across midnight for 8 PM - 5 AM).
     const { data: record, error: recordError } = await supabase
       .from("attendance")
-      .select("id, check_out")
+      .select("id, date, check_in, check_out")
       .eq("user_id", user.id)
-      .eq("date", today)
-      .single();
+      .gte("check_in", lookbackIso(now))
+      .order("check_in", { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
     if (recordError) {
-      if (recordError.code === "PGRST116") {
-        return { ok: false, error: "You haven't checked in today" };
-      }
       return { ok: false, error: recordError.message };
     }
 
     if (!record) {
-      return { ok: false, error: "You haven't checked in today" };
+      return { ok: false, error: "You haven't checked in for this shift" };
     }
 
     if (record.check_out) {
-      return { ok: false, error: "You have already checked out today" };
+      return { ok: false, error: "You have already checked out for this shift" };
     }
 
+    const relNow = relMinutesForShiftDate(record.date, settings, now);
+    if (relNow < window.earliestCheckOutRel) {
+      return {
+        ok: false,
+        error: `Check-out is not available yet. You can check out after ${formatTime12h(window.earliestCheckOutRel)} (PKT).`,
+      };
+    }
+    if (relNow > window.latestCheckOutRel) {
+      return {
+        ok: false,
+        error: `Check-out window has closed. Check-out was available until ${formatTime12h(window.latestCheckOutRel)} (PKT).`,
+      };
+    }
+
+    const today = record.date;
     const { error } = await supabase
       .from("attendance")
-      .update({ check_out: new Date().toISOString() })
+      .update({ check_out: now.toISOString() })
       .eq("id", record.id);
 
     if (error) return { ok: false, error: error.message };
@@ -261,13 +229,15 @@ export async function checkOut() {
 export const getTodayAttendance = cache(async () => {
   const user = await requireAuth();
   const supabase = await createClient();
-  const today = new Date().toISOString().split("T")[0];
-
+  // Current shift record = most recent check-in within the lookback window
+  // (an 8 PM check-in stays "today" until after the 5 AM checkout).
   const { data } = await supabase
     .from("attendance")
     .select("id, user_id, date, check_in, check_out, created_at")
     .eq("user_id", user.id)
-    .eq("date", today)
+    .gte("check_in", lookbackIso())
+    .order("check_in", { ascending: false })
+    .limit(1)
     .maybeSingle();
 
   return data;
@@ -277,7 +247,7 @@ export async function getMonthlyAttendanceSummary(month?: string, userId?: strin
   await requireAuth();
   const supabase = await createClient();
 
-  const targetMonth = month || new Date().toISOString().substring(0, 7);
+  const targetMonth = month || getPktParts().date.substring(0, 7);
   const monthStart = targetMonth + "-01";
   const nextMonth = new Date(monthStart);
   nextMonth.setMonth(nextMonth.getMonth() + 1);

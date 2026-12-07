@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createNotification } from "@/lib/actions/notifications";
 import { getAttendanceSettings } from "@/lib/actions/attendance-settings";
+import { isLateCheckIn, type ShiftSettingsLike } from "@/lib/attendance-shift";
 import { formatCnic } from "@/lib/utils";
 import type { Payslip } from "@/lib/types";
 
@@ -303,15 +304,15 @@ async function computePayslipAttendanceSummary(
   }
 
   // Fallback keeps payroll usable even if attendance settings are missing.
-  let lateAfterMinutes = 9 * 60 + 15;
+  let shiftSettings: ShiftSettingsLike = {
+    shift_start_time: "20:00:00",
+    shift_end_time: "05:00:00",
+    late_after_time: "20:10:00",
+  };
   try {
-    const settings = await getAttendanceSettings();
-    const [lateHour, lateMinute] = settings.late_after_time
-      .split(":")
-      .map(Number);
-    lateAfterMinutes = (lateHour || 0) * 60 + (lateMinute || 0);
+    shiftSettings = await getAttendanceSettings();
   } catch {
-    lateAfterMinutes = 9 * 60 + 15;
+    // keep fallback
   }
 
   const { data: attendanceRows, error: attendanceError } = await supabase
@@ -325,9 +326,8 @@ async function computePayslipAttendanceSummary(
   let lateCount = 0;
   (attendanceRows || []).forEach((row: { check_in: string | null }) => {
     if (!row.check_in) return;
-    const checkIn = new Date(row.check_in);
-    const checkInMinutes = checkIn.getHours() * 60 + checkIn.getMinutes();
-    if (checkInMinutes > lateAfterMinutes) lateCount += 1;
+    // PKT + overnight aware (8:05 PM is on time, 8:11 PM / 1 AM are late).
+    if (isLateCheckIn(row.check_in, shiftSettings)) lateCount += 1;
   });
 
   const { data: leaveRows, error: leaveError } = await supabase

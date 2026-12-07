@@ -4,6 +4,7 @@ import { getUsers } from "@/lib/actions/users";
 import { AttendanceClient } from "@/components/attendance/attendance-client";
 import { getAllLeaves, getLeavesForCurrentUser } from "@/lib/actions/leaves";
 import { getAttendanceSettings } from "@/lib/actions/attendance-settings";
+import { getPktParts } from "@/lib/attendance-shift";
 import type { Leave, LeaveStatus, UserRole } from "@/lib/types";
 
 export default async function AttendancePage(props: {
@@ -11,7 +12,7 @@ export default async function AttendancePage(props: {
 }) {
   const user = await requireAuth();
   const searchParams = await props.searchParams;
-  const currentMonth = new Date().toISOString().slice(0, 7);
+  const currentMonth = getPktParts().date.slice(0, 7);
   const month = searchParams.month ?? currentMonth;
   const user_id = searchParams.user_id || (user.role === "super_admin" ? "all" : user.id);
 

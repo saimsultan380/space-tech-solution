@@ -78,6 +78,14 @@ export default function LoginPage() {
           isSuccess={success}
           error={error}
         />
+        <div className="mt-4 text-center">
+          <Link
+            href="/face-login"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-white/75 hover:text-white transition-colors"
+          >
+            Sign in with Face Recognition →
+          </Link>
+        </div>
       </div>
 
       <footer className="absolute bottom-4 left-0 right-0 text-center text-white/60 text-sm z-20">

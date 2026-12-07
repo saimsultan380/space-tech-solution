@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAuth } from "@/lib/auth";
 import type { OfficeHoursSettings, TemporaryAccess, ServerTime } from "@/lib/types";
 import { revalidatePath } from "next/cache";
+import { getPktParts, minutesToTime24, timeToMinutes } from "@/lib/attendance-shift";
 
 /**
  * Get server time from database (Pakistan timezone)
@@ -17,13 +18,14 @@ export async function getServerTime(): Promise<ServerTime> {
 
   if (error) {
     console.error("Failed to get server time:", error);
-    // Fallback to server-side Date
+    // Fallback to server-side Date (in PKT)
     const now = new Date();
+    const pkt = getPktParts(now);
     return {
       timestamp: now.toISOString(),
       iso: now.toISOString(),
-      date: now.toISOString().split("T")[0],
-      time: now.toTimeString().split(" ")[0],
+      date: pkt.date,
+      time: `${minutesToTime24(pkt.minutes)}:00`,
       timezone: "Asia/Karachi",
     };
   }
@@ -43,28 +45,34 @@ export async function isWithinOfficeHours(): Promise<{
 }> {
   const supabase = createAdminClient();
 
-  // Get server time
-  const serverTime = await getServerTime();
-
-  // Get settings
+  // Get settings first so we skip the server-time RPC when enforcement is off.
   const { data: settingsData, error: settingsError } = await supabase
     .from("attendance_settings")
     .select("dashboard_login_start_time, dashboard_login_end_time, enforce_office_hours")
     .eq("id", 1)
     .single();
 
-  if (settingsError || !settingsData) {
-    // If no settings, allow access
+  if (settingsError || !settingsData || !settingsData.enforce_office_hours) {
+    const pkt = getPktParts();
+    const nowIso = new Date().toISOString();
     return {
       allowed: true,
       settings: {
-        dashboard_login_start_time: "00:00:00",
-        dashboard_login_end_time: "23:59:59",
+        dashboard_login_start_time: settingsData?.dashboard_login_start_time ?? "00:00:00",
+        dashboard_login_end_time: settingsData?.dashboard_login_end_time ?? "23:59:59",
         enforce_office_hours: false,
       },
-      serverTime,
+      serverTime: {
+        timestamp: nowIso,
+        iso: nowIso,
+        date: pkt.date,
+        time: `${minutesToTime24(pkt.minutes)}:00`,
+        timezone: "Asia/Karachi",
+      },
     };
   }
+
+  const serverTime = await getServerTime();
 
   const settings: OfficeHoursSettings = {
     dashboard_login_start_time: settingsData.dashboard_login_start_time,
@@ -72,17 +80,20 @@ export async function isWithinOfficeHours(): Promise<{
     enforce_office_hours: settingsData.enforce_office_hours,
   };
 
-  // If enforcement is disabled, allow access
-  if (!settings.enforce_office_hours) {
-    return { allowed: true, settings, serverTime };
-  }
-
-  // Compare current time with office hours
-  const currentTime = serverTime.time; // HH:MM:SS format
+  // Compare current PKT time with office hours (supports overnight windows, e.g. 7 PM - 6 AM).
+  const nowMin = getPktParts().minutes;
+  const startMin = timeToMinutes(settings.dashboard_login_start_time);
+  const endMin = timeToMinutes(settings.dashboard_login_end_time);
+  const currentTime = `${minutesToTime24(nowMin)}`;
   const startTime = settings.dashboard_login_start_time;
   const endTime = settings.dashboard_login_end_time;
 
-  const isWithinHours = currentTime >= startTime && currentTime <= endTime;
+  const isWithinHours =
+    startMin === endMin
+      ? true
+      : startMin < endMin
+        ? nowMin >= startMin && nowMin <= endMin
+        : nowMin >= startMin || nowMin <= endMin;
 
   return {
     allowed: isWithinHours,

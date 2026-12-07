@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useOptimistic, useTransition } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/loading";
 import { checkIn, checkOut } from "@/lib/actions/attendance";
@@ -28,6 +30,8 @@ interface AttendanceWidgetProps {
 export function AttendanceWidget({ todayAttendance, attendanceSettings }: AttendanceWidgetProps) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState("");
+  const queryClient = useQueryClient();
+  const router = useRouter();
 
   type AttendanceState = { id: string; check_in: string; check_out: string | null } | null;
   type AttendanceAction = { type: "check-in" | "check-out"; time: string };
@@ -55,7 +59,12 @@ export function AttendanceWidget({ todayAttendance, attendanceSettings }: Attend
       setOptimisticAttendance({ type: "check-in", time: now });
       try {
         const res = await checkIn();
-        if (!res.ok) setError(res.error ?? "Failed to check in");
+        if (!res.ok) {
+          setError(res.error ?? "Failed to check in");
+        } else {
+          await queryClient.invalidateQueries({ queryKey: ["today-attendance"] });
+          router.refresh();
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to check in");
       }
@@ -69,7 +78,12 @@ export function AttendanceWidget({ todayAttendance, attendanceSettings }: Attend
       setOptimisticAttendance({ type: "check-out", time: now });
       try {
         const res = await checkOut();
-        if (!res.ok) setError(res.error ?? "Failed to check out");
+        if (!res.ok) {
+          setError(res.error ?? "Failed to check out");
+        } else {
+          await queryClient.invalidateQueries({ queryKey: ["today-attendance"] });
+          router.refresh();
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to check out");
       }

@@ -57,6 +57,9 @@ interface SettingsClientProps {
     auto_leave_after_minutes: number;
     auto_leave_enabled: boolean;
     auto_leave_type: string;
+    dashboard_login_start_time?: string;
+    dashboard_login_end_time?: string;
+    enforce_office_hours?: boolean;
   };
   manageableUsers: Array<{
     id: string;
@@ -116,6 +119,9 @@ export function SettingsClient({ user, manageableUsers, attendanceSettings, comp
     auto_leave_after_minutes: attendanceSettings.auto_leave_after_minutes,
     auto_leave_enabled: attendanceSettings.auto_leave_enabled,
     auto_leave_type: attendanceSettings.auto_leave_type,
+    dashboard_login_start_time: toTimeInputValue(attendanceSettings.dashboard_login_start_time || "19:00:00"),
+    dashboard_login_end_time: toTimeInputValue(attendanceSettings.dashboard_login_end_time || "06:00:00"),
+    enforce_office_hours: attendanceSettings.enforce_office_hours ?? false,
   });
   const [attendanceLoading, setAttendanceLoading] = useState(false);
   const [attendanceMessage, setAttendanceMessage] = useState<string | null>(null);
@@ -150,6 +156,9 @@ export function SettingsClient({ user, manageableUsers, attendanceSettings, comp
       auto_leave_after_minutes: attendanceSettings.auto_leave_after_minutes,
       auto_leave_enabled: attendanceSettings.auto_leave_enabled,
       auto_leave_type: attendanceSettings.auto_leave_type,
+      dashboard_login_start_time: toTimeInputValue(attendanceSettings.dashboard_login_start_time || "19:00:00"),
+      dashboard_login_end_time: toTimeInputValue(attendanceSettings.dashboard_login_end_time || "06:00:00"),
+      enforce_office_hours: attendanceSettings.enforce_office_hours ?? false,
     });
   }, [attendanceSettings]);
 
@@ -876,6 +885,57 @@ export function SettingsClient({ user, manageableUsers, attendanceSettings, comp
                       }
                       disabled={!attendanceForm.allow_early_checkout}
                     />
+                  </div>
+
+                  <div className="border-t border-border pt-6 space-y-4">
+                    <div>
+                      <h3 className="text-sm font-semibold">Dashboard Office Hours Access (PKT)</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Restrict non-admin dashboard access outside office hours (supports overnight shifts such as 7:00 PM – 6:00 AM PKT). Super Admins are always exempt.
+                      </p>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded border-border text-primary"
+                        checked={attendanceForm.enforce_office_hours}
+                        onChange={(e) =>
+                          setAttendanceForm((prev) => ({
+                            ...prev,
+                            enforce_office_hours: e.target.checked,
+                          }))
+                        }
+                      />
+                      <span className="text-sm font-medium">Enforce Office Hours Login Window</span>
+                    </label>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Input
+                        id="dashboard_login_start_time"
+                        label="Dashboard Access Opens (PKT)"
+                        type="time"
+                        value={attendanceForm.dashboard_login_start_time}
+                        onChange={(e) =>
+                          setAttendanceForm((prev) => ({
+                            ...prev,
+                            dashboard_login_start_time: e.target.value,
+                          }))
+                        }
+                        disabled={!attendanceForm.enforce_office_hours}
+                      />
+                      <Input
+                        id="dashboard_login_end_time"
+                        label="Dashboard Access Closes (PKT)"
+                        type="time"
+                        value={attendanceForm.dashboard_login_end_time}
+                        onChange={(e) =>
+                          setAttendanceForm((prev) => ({
+                            ...prev,
+                            dashboard_login_end_time: e.target.value,
+                          }))
+                        }
+                        disabled={!attendanceForm.enforce_office_hours}
+                      />
+                    </div>
                   </div>
 
                   {attendanceError && <p className="text-sm text-destructive">{attendanceError}</p>}

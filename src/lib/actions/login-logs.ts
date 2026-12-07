@@ -4,10 +4,63 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAuth } from "@/lib/auth";
 import type { LoginLog, LoginLogStatus } from "@/lib/types";
+import { headers } from "next/headers";
+import { formatTime12h, getPktParts, timeToMinutes } from "@/lib/attendance-shift";
+
+/** PKT midnight of a YYYY-MM-DD date as a UTC ISO string (PKT = UTC+5, no DST). */
+function pktDayStartIso(isoDate: string): string {
+  return new Date(`${isoDate}T00:00:00+05:00`).toISOString();
+}
+
+async function getRequestMeta(): Promise<{ ip: string | null; ua: string | null }> {
+  try {
+    const h = await headers();
+    const fwd = h.get("x-forwarded-for")?.split(",")[0]?.trim();
+    return { ip: fwd || h.get("x-real-ip") || null, ua: h.get("user-agent") };
+  } catch {
+    return { ip: null, ua: null };
+  }
+}
 
 /**
- * Log a login attempt or access event
- * This runs server-side with admin client to bypass RLS
+ * Office window used to flag "after hours" logins (PKT).
+ * Uses Dashboard Office Hours from Settings; falls back to shift start-1h .. shift end+1h.
+ */
+async function getOfficeWindow(): Promise<{ start: string; end: string }> {
+  try {
+    const supabase = createAdminClient();
+    const { data } = await supabase
+      .from("attendance_settings")
+      .select("dashboard_login_start_time, dashboard_login_end_time, shift_start_time, shift_end_time")
+      .eq("id", 1)
+      .maybeSingle();
+    if (data?.dashboard_login_start_time && data?.dashboard_login_end_time) {
+      return { start: data.dashboard_login_start_time, end: data.dashboard_login_end_time };
+    }
+    if (data?.shift_start_time && data?.shift_end_time) {
+      const s = (timeToMinutes(data.shift_start_time) - 60 + 1440) % 1440;
+      const e = (timeToMinutes(data.shift_end_time) + 60) % 1440;
+      const fmt = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}:00`;
+      return { start: fmt(s), end: fmt(e) };
+    }
+  } catch {
+    // fall through
+  }
+  return { start: "19:00:00", end: "06:00:00" };
+}
+
+function isOutsideWindow(nowMin: number, start: string, end: string): boolean {
+  const s = timeToMinutes(start);
+  const e = timeToMinutes(end);
+  if (s === e) return false;
+  const inside = s < e ? nowMin >= s && nowMin <= e : nowMin >= s || nowMin <= e;
+  return !inside;
+}
+
+/**
+ * Log a login attempt or access event (admin client, bypasses RLS).
+ * Every event is stamped with PKT time and an `after_hours` flag; unusual
+ * after-hours logins/blocked attempts by non-admins notify all super admins.
  */
 export async function logLoginAttempt({
   userId,
@@ -26,14 +79,25 @@ export async function logLoginAttempt({
 }): Promise<{ ok: boolean; error?: string }> {
   try {
     const supabase = createAdminClient();
+    const reqMeta = await getRequestMeta();
+    const window = await getOfficeWindow();
+    const now = new Date();
+    const pkt = getPktParts(now);
+    const afterHours = isOutsideWindow(pkt.minutes, window.start, window.end);
 
     const { error } = await supabase.from("login_logs").insert({
       user_id: userId,
       status,
-      ip_address: ipAddress,
-      user_agent: userAgent,
+      ip_address: ipAddress ?? reqMeta.ip,
+      user_agent: userAgent ?? reqMeta.ua,
       reason,
-      metadata,
+      metadata: {
+        ...metadata,
+        after_hours: afterHours,
+        pkt_time: formatTime12h(pkt.minutes),
+        pkt_date: pkt.date,
+        office_window: `${formatTime12h(window.start)} - ${formatTime12h(window.end)}`,
+      },
     });
 
     if (error) {
@@ -41,11 +105,122 @@ export async function logLoginAttempt({
       return { ok: false, error: error.message };
     }
 
+    // Alert super admins about unusual after-hours access by non-admins.
+    if (afterHours && (status === "success" || status === "blocked_hours")) {
+      const { data: actor } = await supabase
+        .from("users")
+        .select("full_name, role")
+        .eq("id", userId)
+        .maybeSingle();
+      if (actor && actor.role !== "super_admin") {
+        const { data: admins } = await supabase
+          .from("users")
+          .select("id")
+          .eq("role", "super_admin")
+          .eq("is_active", true)
+          .limit(50);
+        if (admins && admins.length > 0) {
+          const verb = status === "success" ? "logged in" : "tried to access the dashboard";
+          await supabase.from("notifications").insert(
+            admins.map((a) => ({
+              user_id: a.id,
+              title: "⚠ After-hours login",
+              body: `${actor.full_name} ${verb} at ${formatTime12h(pkt.minutes)} PKT (outside office hours ${formatTime12h(window.start)} - ${formatTime12h(window.end)}).\n[[href:/dashboard/login-logs?flag=after_hours]]`,
+              type: "security",
+              is_read: false,
+            })),
+          );
+        }
+      }
+    }
+
     return { ok: true };
   } catch (e) {
     console.error("Exception in logLoginAttempt:", e);
     return { ok: false, error: e instanceof Error ? e.message : "Unknown error" };
   }
+}
+
+/** Called by the client right after a successful email/password sign-in. */
+export async function recordPasswordLogin(): Promise<{ ok: boolean }> {
+  try {
+    const user = await requireAuth();
+    await logLoginAttempt({ userId: user.id, status: "success", metadata: { method: "password" } });
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** Called by the client after a failed password sign-in (logged only if the email belongs to a user). */
+export async function recordFailedLogin(email: string): Promise<void> {
+  try {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) return;
+    const supabase = createAdminClient();
+    const { data } = await supabase
+      .from("users")
+      .select("id")
+      .ilike("email", normalized.replace(/[\\%_]/g, (c) => `\\${c}`))
+      .limit(1);
+    const userId = data?.[0]?.id;
+    if (!userId) return;
+    await logLoginAttempt({
+      userId,
+      status: "failed",
+      reason: "Wrong password",
+      metadata: { method: "password" },
+    });
+  } catch {
+    // never block the login UI on logging
+  }
+}
+
+/** Logs a blocked dashboard access at most once per 15 minutes per user. */
+export async function logBlockedAccessOnce(userId: string, reason?: string): Promise<void> {
+  try {
+    const supabase = createAdminClient();
+    const since = new Date(Date.now() - 15 * 60000).toISOString();
+    const { count } = await supabase
+      .from("login_logs")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .eq("status", "blocked_hours")
+      .gte("login_at", since);
+    if ((count ?? 0) > 0) return;
+    await logLoginAttempt({ userId, status: "blocked_hours", reason: reason ?? "Outside office hours" });
+  } catch {
+    // ignore
+  }
+}
+
+/** Latest login activity for the super admin dashboard widget. */
+export async function getRecentLoginActivity(limit: number = 8) {
+  const user = await requireAuth();
+  if (user.role !== "super_admin") return { logs: [] as LoginLog[], afterHoursToday: 0 };
+
+  const supabase = createAdminClient();
+  const todayStart = pktDayStartIso(getPktParts().date);
+  const [{ data }, { count }] = await Promise.all([
+    supabase
+      .from("login_logs")
+      .select("id, user_id, login_at, status, ip_address, user_agent, reason, metadata, created_at, user:users(id, full_name, role, email)")
+      .order("login_at", { ascending: false })
+      .limit(limit),
+    supabase
+      .from("login_logs")
+      .select("id", { count: "exact", head: true })
+      .gte("login_at", todayStart)
+      .eq("metadata->>after_hours", "true"),
+  ]);
+
+  return {
+    logs: (data || []).map((log: any) => ({
+      ...log,
+      user: Array.isArray(log.user) ? log.user[0] : log.user,
+    })) as LoginLog[],
+    afterHoursToday: count ?? 0,
+  };
 }
 
 /**
