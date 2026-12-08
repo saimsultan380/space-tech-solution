@@ -90,6 +90,9 @@ export async function updateAttendanceSettings(input: {
   dashboard_login_start_time?: string;
   dashboard_login_end_time?: string;
   enforce_office_hours?: boolean;
+  // Office Network IP Allowlist fields
+  allowed_office_ips?: string;
+  enforce_office_network?: boolean;
 }) {
   await requireRole(["super_admin"]);
   const supabase = await createClient();
@@ -206,11 +209,32 @@ export async function updateAttendanceSettings(input: {
     updateData.enforce_office_hours = input.enforce_office_hours;
   }
 
+  // Save core attendance & office-hours settings first
   const { error } = await supabase
     .from("attendance_settings")
     .upsert(updateData, { onConflict: "id" });
 
   if (error) throw new Error(error.message);
+
+  // Save optional Office Network IP allowlist fields (requires migration 062)
+  if (input.allowed_office_ips !== undefined || input.enforce_office_network !== undefined) {
+    const netPatch: Record<string, unknown> = {};
+    if (input.allowed_office_ips !== undefined) {
+      netPatch.allowed_office_ips = input.allowed_office_ips.trim();
+    }
+    if (input.enforce_office_network !== undefined) {
+      netPatch.enforce_office_network = input.enforce_office_network;
+    }
+    const { error: netError } = await supabase
+      .from("attendance_settings")
+      .update(netPatch)
+      .eq("id", 1);
+    if (netError && input.enforce_office_network) {
+      throw new Error(
+        "Please apply migration supabase/migrations/062_office_network_ip.sql in Supabase SQL Editor before enabling Office Network IP Lock.",
+      );
+    }
+  }
 
   (revalidateTag as any)("attendance-settings");
   revalidatePath("/dashboard/settings");

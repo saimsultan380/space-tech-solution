@@ -7,7 +7,12 @@ import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { useRouteLoading } from "@/components/providers/route-loading-provider";
 import { getInitials, formatDateTime, cn, formatCnic } from "@/lib/utils";
-import { LogOut, Menu, Bell, BellOff, BellRing, Search, ChevronLeft, ChevronRight, Sun, Moon, MessageSquare, ShoppingCart, AlertTriangle, Users, CalendarDays, Info, CreditCard, X } from "@/components/ui/icons";
+import { LogOut, Menu, Bell, BellOff, BellRing, Search, ChevronLeft, ChevronRight, Sun, Moon, MessageSquare, ShoppingCart, AlertTriangle, Users, CalendarDays, Info, CreditCard, X, Clock } from "@/components/ui/icons";
+import { Dialog, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Spinner } from "@/components/ui/loading";
+import { useQueryClient } from "@tanstack/react-query";
+import { getTodayAttendance } from "@/lib/queries/analytics";
+import { checkOut } from "@/lib/actions/attendance";
 import Image from "next/image";
 import { ROLE_LABELS } from "@/lib/constants";
 import { splitNotificationHref } from "@/lib/notification-href";
@@ -152,12 +157,55 @@ export function Header({
     clearUnread: clearNotifUnread,
   } = useChatNotifications();
 
-  const handleSignOut = async () => {
+  const queryClient = useQueryClient();
+  const [checkoutReminderOpen, setCheckoutReminderOpen] = useState(false);
+  const [checkoutCheckInTime, setCheckoutCheckInTime] = useState<string | null>(null);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [checkoutError, setCheckoutError] = useState("");
+
+  const performSignOut = async () => {
     startLoading();
     const supabase = createClient();
     await supabase.auth.signOut();
     router.push("/login");
     router.refresh();
+  };
+
+  const handleSignOut = async () => {
+    const isEmployee = role === "sales_agent" || role === "processor";
+    if (isEmployee && userId) {
+      try {
+        const activeAtt = await getTodayAttendance(userId);
+        if (activeAtt && !activeAtt.check_out) {
+          setCheckoutCheckInTime(activeAtt.check_in);
+          setCheckoutError("");
+          setCheckoutReminderOpen(true);
+          return;
+        }
+      } catch {
+        // Proceed with sign out if check fails
+      }
+    }
+    await performSignOut();
+  };
+
+  const handleCheckOutAndSignOut = async () => {
+    setCheckoutBusy(true);
+    setCheckoutError("");
+    try {
+      const res = await checkOut();
+      if (!res.ok) {
+        setCheckoutError(res.error || "Unable to check out right now.");
+        setCheckoutBusy(false);
+        return;
+      }
+      await queryClient.invalidateQueries({ queryKey: ["today-attendance"] });
+      setCheckoutReminderOpen(false);
+      await performSignOut();
+    } catch (e) {
+      setCheckoutError(e instanceof Error ? e.message : "Failed to check out");
+      setCheckoutBusy(false);
+    }
   };
 
   useEffect(() => {
@@ -1116,6 +1164,76 @@ export function Header({
           </div>
         </div>
       </div>
+    )}
+
+    {checkoutReminderOpen && (
+      <Dialog
+        open={checkoutReminderOpen}
+        onClose={() => !checkoutBusy && setCheckoutReminderOpen(false)}
+        className="max-w-md"
+      >
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-amber-500/15 text-amber-600">
+              <Clock className="h-5 w-5" />
+            </div>
+            <span>You Haven&apos;t Checked Out Yet</span>
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="mt-3 space-y-3 text-sm">
+          <p className="text-muted-foreground">
+            You checked in
+            {checkoutCheckInTime ? (
+              <> at <strong className="text-foreground">{formatDateTime(checkoutCheckInTime)}</strong></>
+            ) : null}{" "}
+            and haven&apos;t recorded your shift check-out yet. Please check out before signing out so your shift hours are saved accurately.
+          </p>
+
+          {checkoutError && (
+            <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{checkoutError}</span>
+            </div>
+          )}
+        </div>
+
+        <DialogFooter className="mt-5 flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setCheckoutReminderOpen(false)}
+            disabled={checkoutBusy}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setCheckoutReminderOpen(false);
+              void performSignOut();
+            }}
+            disabled={checkoutBusy}
+          >
+            Sign Out Anyway
+          </Button>
+          <Button
+            type="button"
+            onClick={handleCheckOutAndSignOut}
+            disabled={checkoutBusy}
+          >
+            {checkoutBusy ? (
+              <Spinner />
+            ) : (
+              <>
+                <LogOut className="mr-2 h-4 w-4" />
+                Check Out &amp; Sign Out
+              </>
+            )}
+          </Button>
+        </DialogFooter>
+      </Dialog>
     )}
     </>
   );

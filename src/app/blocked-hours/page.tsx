@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { canAccessDashboard, getOfficeHoursSettings, getServerTime } from "@/lib/actions/office-hours";
+import { canAccessDashboard, getClientPublicIp, getOfficeHoursSettings, getServerTime } from "@/lib/actions/office-hours";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Clock, LogOut, RefreshCw, AlertCircle } from "@/components/ui/icons";
@@ -46,10 +46,11 @@ export default async function BlockedHoursPage({
     }
   }
 
-  // Get office hours settings and server time
-  const [settings, serverTime] = await Promise.all([
+  // Get office hours settings, server time, and current IP
+  const [settings, serverTime, clientIp] = await Promise.all([
     getOfficeHoursSettings(),
     getServerTime(),
+    getClientPublicIp(),
   ]);
 
   // Format time for display (12-hour format)
@@ -92,7 +93,11 @@ export default async function BlockedHoursPage({
 
             {/* Title */}
             <h1 className="mb-2 text-2xl font-bold">
-              {reason === "inactive" ? "Account Inactive" : "Outside Office Hours"}
+              {reason === "inactive"
+                ? "Account Inactive"
+                : reason === "network"
+                  ? "Outside Office Network"
+                  : "Outside Office Hours"}
             </h1>
 
             {/* Message */}
@@ -103,6 +108,15 @@ export default async function BlockedHoursPage({
                   <br />
                   Please contact your administrator for assistance.
                 </>
+              ) : reason === "network" ? (
+                <>
+                  Dashboard access is restricted to your Office Wi-Fi / Network.
+                  {clientIp ? (
+                    <span className="mt-2 block font-mono text-xs">
+                      Current IP: {clientIp}
+                    </span>
+                  ) : null}
+                </>
               ) : (
                 <>
                   You can only access the dashboard during office hours.
@@ -111,7 +125,7 @@ export default async function BlockedHoursPage({
             </p>
 
             {/* Office Hours Info */}
-            {reason !== "inactive" && (
+            {reason === "hours" && (
               <div className="mb-6 w-full rounded-lg bg-muted p-4">
                 <div className="mb-3 flex items-center justify-center gap-2 text-sm font-medium">
                   <Clock className="h-4 w-4" />

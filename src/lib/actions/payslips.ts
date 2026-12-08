@@ -10,6 +10,7 @@ import { createNotification } from "@/lib/actions/notifications";
 import { getAttendanceSettings } from "@/lib/actions/attendance-settings";
 import { isLateCheckIn, type ShiftSettingsLike } from "@/lib/attendance-shift";
 import { formatCnic } from "@/lib/utils";
+import { computePayslipTotals } from "@/lib/payslip-calc";
 import type { Payslip } from "@/lib/types";
 
 // Raw Supabase row — joined user/generator fields may come back as array or object
@@ -646,22 +647,31 @@ export async function createPayslip(input: CreatePayslipInput) {
     throw new Error("Payslip for this employee and period already exists");
   }
 
-  const basicSalary = Number(input.basic_salary || 0);
-  const allowances = Number(input.allowances || 0);
-  const deductions = Number(input.deductions || 0);
-  const bonus = Number(input.bonus || 0);
-  const commission = Number(input.commission || 0);
-  const advance = Number(input.advance || 0);
-  const netPay =
-    basicSalary + allowances + bonus + commission - advance - deductions;
+  const lateAttendance = Number(input.late_attendance ?? 0);
+  const leaves = Number(input.leaves ?? 0);
+  const totals = computePayslipTotals({
+    basic_salary: input.basic_salary,
+    allowances: input.allowances,
+    commission: input.commission,
+    advance: input.advance,
+    late_attendance: lateAttendance,
+    leaves,
+    bonus: input.bonus, // stored as Loan
+    deductions: input.deductions,
+  });
+  const basicSalary = totals.basicSalary;
+  const allowances = totals.allowances;
+  const deductions = totals.otherDeductions;
+  const bonus = totals.loan;
+  const commission = totals.commission;
+  const advance = totals.advance;
+  const netPay = totals.netPay;
   if (netPay < 0) {
     throw new Error("Net pay cannot be negative");
   }
 
   const status = input.status || "processed";
   const nowIso = new Date().toISOString();
-  const lateAttendance = Number(input.late_attendance ?? 0);
-  const leaves = Number(input.leaves ?? 0);
 
   const employeeIdDisplay = await resolveEmployeeIdDisplayForPayslip(
     input.user_id,
@@ -751,22 +761,31 @@ export async function updatePayslip(input: UpdatePayslipInput) {
     throw new Error("Period end date must be after period start date");
   }
 
-  const basicSalary = Number(input.basic_salary || 0);
-  const allowances = Number(input.allowances || 0);
-  const deductions = Number(input.deductions || 0);
-  const bonus = Number(input.bonus || 0);
-  const commission = Number(input.commission || 0);
-  const advance = Number(input.advance || 0);
-  const netPay =
-    basicSalary + allowances + bonus + commission - advance - deductions;
+  const lateAttendance = Number(input.late_attendance ?? 0);
+  const leaves = Number(input.leaves ?? 0);
+  const totals = computePayslipTotals({
+    basic_salary: input.basic_salary,
+    allowances: input.allowances,
+    commission: input.commission,
+    advance: input.advance,
+    late_attendance: lateAttendance,
+    leaves,
+    bonus: input.bonus, // stored as Loan
+    deductions: input.deductions,
+  });
+  const basicSalary = totals.basicSalary;
+  const allowances = totals.allowances;
+  const deductions = totals.otherDeductions;
+  const bonus = totals.loan;
+  const commission = totals.commission;
+  const advance = totals.advance;
+  const netPay = totals.netPay;
   if (netPay < 0) {
     throw new Error("Net pay cannot be negative");
   }
 
   const status = input.status || "processed";
   const sentAt = status === "paid" ? new Date().toISOString() : null;
-  const lateAttendance = Number(input.late_attendance ?? 0);
-  const leaves = Number(input.leaves ?? 0);
 
   const employeeIdDisplay = await resolveEmployeeIdDisplayForPayslip(
     input.user_id,

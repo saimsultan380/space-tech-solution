@@ -20,6 +20,7 @@ import {
 } from "@/lib/actions/payslips";
 import type { Payslip, PayslipStatus } from "@/lib/types";
 import { formatCnic, cn } from "@/lib/utils";
+import { computePayslipTotals, LATE_FINE_PKR } from "@/lib/payslip-calc";
 import { RefreshCw, TrendingUp, Check, AlertTriangle } from "@/components/ui/icons";
 
 interface EmployeeOption {
@@ -62,6 +63,7 @@ export function PayslipFormDialog({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [autoCalculating, setAutoCalculating] = useState(false);
+  const [fetchingAttendance, setFetchingAttendance] = useState(false);
   const [revenueSummary, setRevenueSummary] = useState<{
     sales_count: number;
     chargebacks_count: number;
@@ -226,6 +228,27 @@ export function PayslipFormDialog({
     [],
   );
 
+  const handleFetchAttendance = async () => {
+    if (!form.user_id || !form.period_start || !form.period_end) return;
+    setFetchingAttendance(true);
+    try {
+      const attData = await getPayslipAttendanceSummary({
+        user_id: form.user_id,
+        period_start: form.period_start,
+        period_end: form.period_end,
+      });
+      setForm((prev) => ({
+        ...prev,
+        late_attendance: String(attData.late_attendance),
+        leaves: String(attData.leaves),
+      }));
+    } catch (err) {
+      console.error("[handleFetchAttendance] error:", err);
+    } finally {
+      setFetchingAttendance(false);
+    }
+  };
+
   const lastAutoKeyRef = useRef<string>("");
 
   useEffect(() => {
@@ -276,13 +299,17 @@ export function PayslipFormDialog({
   }));
 
   const selectedEmployee = employeeMap.get(form.user_id);
-  const netPay =
-    Number(form.basic_salary || 0) +
-    Number(form.allowances || 0) +
-    Number(form.bonus || 0) +
-    Number(form.commission || 0) -
-    Number(form.advance || 0) -
-    Number(form.deductions || 0);
+  const calc = computePayslipTotals({
+    basic_salary: form.basic_salary,
+    allowances: form.allowances,
+    commission: form.commission,
+    advance: form.advance,
+    late_attendance: form.late_attendance,
+    leaves: form.leaves,
+    bonus: form.bonus, // stored as Loan
+    deductions: form.deductions,
+  });
+  const netPay = calc.netPay;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -783,7 +810,7 @@ export function PayslipFormDialog({
             />
             <Input
               id="bonus"
-              label="Bonus"
+              label="Loan (Deduction)"
               type="number"
               min="0"
               step="0.01"
@@ -806,7 +833,7 @@ export function PayslipFormDialog({
             />
             <Input
               id="advance"
-              label="Advance"
+              label="Advance (Deduction)"
               type="number"
               min="0"
               step="0.01"
@@ -817,7 +844,7 @@ export function PayslipFormDialog({
             />
             <Input
               id="deductions"
-              label="Deductions"
+              label="Other Deductions"
               type="number"
               min="0"
               step="0.01"
@@ -828,32 +855,82 @@ export function PayslipFormDialog({
               required
             />
           </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Input
-              id="late_attendance"
-              label="Late Attendance (Count)"
-              type="number"
-              min="0"
-              step="1"
-              value={form.late_attendance}
-              onChange={(e) =>
-                setForm((prev) => ({
-                  ...prev,
-                  late_attendance: e.target.value,
-                }))
-              }
-            />
-            <Input
-              id="leaves"
-              label="Leaves (Count)"
-              type="number"
-              min="0"
-              step="1"
-              value={form.leaves}
-              onChange={(e) =>
-                setForm((prev) => ({ ...prev, leaves: e.target.value }))
-              }
-            />
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">
+                Manual Attendance Deductions (1 Late = {LATE_FINE_PKR} PKR · 1 Leave = Basic Salary ÷ 30)
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1.5 text-xs"
+                onClick={handleFetchAttendance}
+                disabled={
+                  fetchingAttendance ||
+                  !form.user_id ||
+                  !form.period_start ||
+                  !form.period_end
+                }
+              >
+                <RefreshCw
+                  className={cn("h-3 w-3", fetchingAttendance && "animate-spin")}
+                />
+                <span>
+                  {fetchingAttendance ? "Fetching..." : "Fetch from Attendance"}
+                </span>
+              </Button>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Input
+                  id="late_attendance"
+                  label="Late Attendance (Count)"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={form.late_attendance}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      late_attendance: e.target.value,
+                    }))
+                  }
+                />
+                <p className="text-xs text-destructive">
+                  Fine: {calc.lateCount} × {LATE_FINE_PKR} ={" "}
+                  <strong>{calc.lateFine.toLocaleString()} PKR</strong>
+                </p>
+              </div>
+              <div className="space-y-1">
+                <Input
+                  id="leaves"
+                  label="Leaves (Count)"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={form.leaves}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, leaves: e.target.value }))
+                  }
+                />
+                <p className="text-xs text-destructive">
+                  Deduction: {calc.leaveCount} ×{" "}
+                  {calc.perLeaveAmount.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{" "}
+                  ={" "}
+                  <strong>
+                    {calc.leaveDeduction.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{" "}
+                    PKR
+                  </strong>
+                </p>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -934,12 +1011,7 @@ export function PayslipFormDialog({
               <div>
                 <p className="text-xs text-muted-foreground">Total Earnings</p>
                 <p className="font-semibold text-success">
-                  {(
-                    Number(form.basic_salary || 0) +
-                    Number(form.allowances || 0) +
-                    Number(form.bonus || 0) +
-                    Number(form.commission || 0)
-                  ).toLocaleString(undefined, {
+                  {calc.totalEarnings.toLocaleString(undefined, {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
@@ -950,12 +1022,14 @@ export function PayslipFormDialog({
                   Total Deductions
                 </p>
                 <p className="font-semibold text-destructive">
-                  {(
-                    Number(form.advance || 0) + Number(form.deductions || 0)
-                  ).toLocaleString(undefined, {
+                  {calc.totalDeductions.toLocaleString(undefined, {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Adv {calc.advance.toLocaleString()} + Late {calc.lateFine.toLocaleString()} + Leaves {calc.leaveDeduction.toLocaleString()} + Loan {calc.loan.toLocaleString()}
+                  {calc.otherDeductions > 0 ? ` + Other ${calc.otherDeductions.toLocaleString()}` : ""}
                 </p>
               </div>
             </div>

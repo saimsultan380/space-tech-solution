@@ -10,6 +10,7 @@ import type { UserRole } from "@/lib/types";
 import { CurrencyProvider } from "@/components/providers/currency-provider";
 import { ThemeColorsProvider } from "@/components/providers/theme-colors-provider";
 import { InactivityTracker } from "@/components/auth/inactivity-tracker";
+import { AttendanceReminderGuard } from "@/components/attendance/attendance-reminder-guard";
 import type { ThemeColors } from "@/lib/actions/company-settings";
 import { getCompanySettings } from "@/lib/queries/analytics";
 import {
@@ -98,6 +99,7 @@ export function DashboardShell({
         chat_bot_bubble_text_color={resolvedTheme.chat_bot_bubble_text_color}
       >
         <InactivityTracker />
+        <AttendanceReminderGuard userId={userId} role={role} />
         <div className="flex h-screen overflow-hidden bg-background">
           <Sidebar
             role={role}

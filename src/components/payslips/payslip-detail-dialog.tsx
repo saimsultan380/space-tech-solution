@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { formatCurrency, formatDate, cn, formatCnic } from "@/lib/utils";
+import { computePayslipTotals } from "@/lib/payslip-calc";
 import type { Payslip } from "@/lib/types";
 
 import {
@@ -34,14 +35,9 @@ export function PayslipDetailDialog({
 }: PayslipDetailDialogProps) {
   if (!payslip) return null;
 
-  const totalEarnings =
-    Number(payslip.basic_salary || 0) +
-    Number(payslip.allowances || 0) +
-    Number(payslip.bonus || 0) +
-    Number(payslip.commission || 0);
-
-  const totalDeductions =
-    Number(payslip.deductions || 0) + Number(payslip.advance || 0);
+  const calc = computePayslipTotals(payslip);
+  const totalEarnings = calc.totalEarnings;
+  const totalDeductions = calc.totalDeductions;
 
   return (
     <Dialog
@@ -170,11 +166,6 @@ export function PayslipDetailDialog({
                   currency={payslip.currency}
                 />
                 <BreakdownRow
-                  label="Bonus"
-                  value={payslip.bonus}
-                  currency={payslip.currency}
-                />
-                <BreakdownRow
                   label="Commission"
                   value={payslip.commission}
                   currency={payslip.currency}
@@ -194,15 +185,32 @@ export function PayslipDetailDialog({
               <h4 className="font-semibold text-destructive">Deductions</h4>
               <div className="space-y-3">
                 <BreakdownRow
-                  label="Deductions"
-                  value={payslip.deductions}
+                  label="Advance"
+                  value={calc.advance}
                   currency={payslip.currency}
                 />
                 <BreakdownRow
-                  label="Advance (recovery)"
-                  value={payslip.advance}
+                  label={`Late Attendance (${calc.lateCount} × 350)`}
+                  value={calc.lateFine}
                   currency={payslip.currency}
                 />
+                <BreakdownRow
+                  label={`Leaves (${calc.leaveCount} × ${calc.perLeaveAmount.toLocaleString()})`}
+                  value={calc.leaveDeduction}
+                  currency={payslip.currency}
+                />
+                <BreakdownRow
+                  label="Loan"
+                  value={calc.loan}
+                  currency={payslip.currency}
+                />
+                {calc.otherDeductions > 0 && (
+                  <BreakdownRow
+                    label="Other Deductions"
+                    value={calc.otherDeductions}
+                    currency={payslip.currency}
+                  />
+                )}
                 <div className="border-t border-border pt-3">
                   <BreakdownRow
                     label="Total Deductions"

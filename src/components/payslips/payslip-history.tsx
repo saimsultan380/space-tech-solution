@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/table";
 import { Select } from "@/components/ui/select";
 import { formatCurrency, formatDate } from "@/lib/utils";
+import { computePayslipTotals } from "@/lib/payslip-calc";
 import type { Payslip } from "@/lib/types";
 import {
   Eye,
@@ -79,21 +80,17 @@ export function PayslipHistory({
   }, [payslips, filterYear]);
 
   const totalEarnings = useMemo(() => {
-    return filteredPayslips.reduce((sum, p) => {
-      const earnings =
-        Number(p.basic_salary || 0) +
-        Number(p.allowances || 0) +
-        Number(p.bonus || 0) +
-        Number(p.commission || 0);
-      return sum + earnings;
-    }, 0);
+    return filteredPayslips.reduce(
+      (sum, p) => sum + computePayslipTotals(p).totalEarnings,
+      0,
+    );
   }, [filteredPayslips]);
 
   const totalDeductions = useMemo(() => {
-    return filteredPayslips.reduce((sum, p) => {
-      const deductions = Number(p.deductions || 0) + Number(p.advance || 0);
-      return sum + deductions;
-    }, 0);
+    return filteredPayslips.reduce(
+      (sum, p) => sum + computePayslipTotals(p).totalDeductions,
+      0,
+    );
   }, [filteredPayslips]);
 
   const totalNetPay = useMemo(() => {

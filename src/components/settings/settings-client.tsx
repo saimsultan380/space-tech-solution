@@ -15,6 +15,7 @@ import { createClient } from "@/lib/supabase/client";
 import { updateProfile, updatePreferences, changePassword } from "@/lib/actions/profile";
 import { updateUserAllowedModules } from "@/lib/actions/users";
 import { updateAttendanceSettings } from "@/lib/actions/attendance-settings";
+import { getClientPublicIp } from "@/lib/actions/office-hours";
 import { updateCompanySettings, type CompanySettings } from "@/lib/actions/company-settings";
 import { ThemeAppearance } from "@/components/settings/theme-appearance";
 import { CallSetupChargesSettings } from "@/components/settings/call-setup-charges";
@@ -60,6 +61,8 @@ interface SettingsClientProps {
     dashboard_login_start_time?: string;
     dashboard_login_end_time?: string;
     enforce_office_hours?: boolean;
+    allowed_office_ips?: string;
+    enforce_office_network?: boolean;
   };
   manageableUsers: Array<{
     id: string;
@@ -122,7 +125,10 @@ export function SettingsClient({ user, manageableUsers, attendanceSettings, comp
     dashboard_login_start_time: toTimeInputValue(attendanceSettings.dashboard_login_start_time || "19:00:00"),
     dashboard_login_end_time: toTimeInputValue(attendanceSettings.dashboard_login_end_time || "06:00:00"),
     enforce_office_hours: attendanceSettings.enforce_office_hours ?? false,
+    allowed_office_ips: attendanceSettings.allowed_office_ips ?? "",
+    enforce_office_network: attendanceSettings.enforce_office_network ?? false,
   });
+  const [detectingIp, setDetectingIp] = useState(false);
   const [attendanceLoading, setAttendanceLoading] = useState(false);
   const [attendanceMessage, setAttendanceMessage] = useState<string | null>(null);
   const [attendanceError, setAttendanceError] = useState<string | null>(null);
@@ -159,6 +165,8 @@ export function SettingsClient({ user, manageableUsers, attendanceSettings, comp
       dashboard_login_start_time: toTimeInputValue(attendanceSettings.dashboard_login_start_time || "19:00:00"),
       dashboard_login_end_time: toTimeInputValue(attendanceSettings.dashboard_login_end_time || "06:00:00"),
       enforce_office_hours: attendanceSettings.enforce_office_hours ?? false,
+      allowed_office_ips: attendanceSettings.allowed_office_ips ?? "",
+      enforce_office_network: attendanceSettings.enforce_office_network ?? false,
     });
   }, [attendanceSettings]);
 
@@ -935,6 +943,71 @@ export function SettingsClient({ user, manageableUsers, attendanceSettings, comp
                         }
                         disabled={!attendanceForm.enforce_office_hours}
                       />
+                    </div>
+                  </div>
+
+                  <div className="border-t border-border pt-6 space-y-4">
+                    <div>
+                      <h3 className="text-sm font-semibold">Office Network Lock (Public IP Allowlist)</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Only allow non-admin employees to access the dashboard from your office internet/Wi-Fi IP(s). Web browsers cannot read hardware MAC addresses, so Office Public IP is used instead.
+                      </p>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded border-border text-primary"
+                        checked={attendanceForm.enforce_office_network}
+                        onChange={(e) =>
+                          setAttendanceForm((prev) => ({
+                            ...prev,
+                            enforce_office_network: e.target.checked,
+                          }))
+                        }
+                      />
+                      <span className="text-sm font-medium">Restrict Login to Office IP Addresses Only</span>
+                    </label>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                      <div className="flex-1">
+                        <Input
+                          id="allowed_office_ips"
+                          label="Allowed Office Public IP(s) (comma-separated)"
+                          placeholder="e.g. 203.82.55.12, 182.180.10.5"
+                          value={attendanceForm.allowed_office_ips}
+                          onChange={(e) =>
+                            setAttendanceForm((prev) => ({
+                              ...prev,
+                              allowed_office_ips: e.target.value,
+                            }))
+                          }
+                          disabled={!attendanceForm.enforce_office_network}
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={detectingIp || !attendanceForm.enforce_office_network}
+                        onClick={async () => {
+                          setDetectingIp(true);
+                          try {
+                            const ip = await getClientPublicIp();
+                            if (ip) {
+                              setAttendanceForm((prev) => {
+                                const existing = prev.allowed_office_ips
+                                  .split(/[\s,;]+/)
+                                  .map((s) => s.trim())
+                                  .filter(Boolean);
+                                if (!existing.includes(ip)) existing.push(ip);
+                                return { ...prev, allowed_office_ips: existing.join(", ") };
+                              });
+                            }
+                          } finally {
+                            setDetectingIp(false);
+                          }
+                        }}
+                      >
+                        {detectingIp ? "Detecting..." : "Use My Current Office IP"}
+                      </Button>
                     </div>
                   </div>
 

@@ -5,7 +5,70 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAuth } from "@/lib/auth";
 import type { OfficeHoursSettings, TemporaryAccess, ServerTime } from "@/lib/types";
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { getPktParts, minutesToTime24, timeToMinutes } from "@/lib/attendance-shift";
+
+/** Returns the caller's public IP from request headers (for Office Network allowlist). */
+export async function getClientPublicIp(): Promise<string | null> {
+  try {
+    const h = await headers();
+    const fwd = h.get("x-forwarded-for")?.split(",")[0]?.trim();
+    const real = h.get("x-real-ip")?.trim();
+    const ip = fwd || real || null;
+    if (!ip) return null;
+    return ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  } catch {
+    return null;
+  }
+}
+
+async function isWithinOfficeNetwork(): Promise<{
+  allowed: boolean;
+  reason?: string;
+}> {
+  try {
+    const supabase = createAdminClient();
+    const { data, error } = await supabase
+      .from("attendance_settings")
+      .select("allowed_office_ips, enforce_office_network")
+      .eq("id", 1)
+      .maybeSingle();
+
+    // If migration 062 has not been applied yet, do not block access.
+    if (error || !data || !(data as any).enforce_office_network) {
+      return { allowed: true };
+    }
+
+    const rawList = String((data as any).allowed_office_ips || "");
+    const allowedIps = rawList
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (allowedIps.length === 0) {
+      return { allowed: true };
+    }
+
+    const clientIp = await getClientPublicIp();
+    if (!clientIp) {
+      return {
+        allowed: false,
+        reason: "Could not verify office network IP address.",
+      };
+    }
+
+    if (allowedIps.includes(clientIp)) {
+      return { allowed: true };
+    }
+
+    return {
+      allowed: false,
+      reason: `Login restricted to Office Network. Your IP (${clientIp}) is not on the office allowlist.`,
+    };
+  } catch {
+    return { allowed: true };
+  }
+}
 
 /**
  * Get server time from database (Pakistan timezone)
@@ -159,38 +222,50 @@ export async function markTemporaryAccessUsed(userId: string): Promise<void> {
 }
 
 /**
- * Check if user can access dashboard
- * Checks both office hours and temporary access
+ * Check if user can access dashboard.
+ * Checks office hours, office network IP allowlist, and temporary access grants.
  */
 export async function canAccessDashboard(
   userId: string,
   userRole: string
-): Promise<{ allowed: boolean; reason?: string; usedTemporaryAccess?: boolean }> {
+): Promise<{
+  allowed: boolean;
+  reason?: string;
+  blockReason?: "hours" | "network";
+  usedTemporaryAccess?: boolean;
+}> {
   // Super admin always allowed
   if (userRole === "super_admin") {
     return { allowed: true };
   }
 
-  // Check office hours
-  const officeHoursCheck = await isWithinOfficeHours();
+  const [officeHoursCheck, networkCheck] = await Promise.all([
+    isWithinOfficeHours(),
+    isWithinOfficeNetwork(),
+  ]);
 
-  // If within office hours, allow
-  if (officeHoursCheck.allowed) {
+  if (officeHoursCheck.allowed && networkCheck.allowed) {
     return { allowed: true };
   }
 
-  // Not within office hours, check for temporary access
+  // Outside office hours or outside office network: check temporary access override
   const tempAccess = await hasTemporaryAccess(userId);
-
   if (tempAccess.hasAccess) {
-    // Mark as used
     await markTemporaryAccessUsed(userId);
     return { allowed: true, usedTemporaryAccess: true };
   }
 
-  // Not allowed
+  if (!networkCheck.allowed) {
+    return {
+      allowed: false,
+      blockReason: "network",
+      reason: networkCheck.reason,
+    };
+  }
+
   return {
     allowed: false,
+    blockReason: "hours",
     reason: officeHoursCheck.reason,
   };
 }

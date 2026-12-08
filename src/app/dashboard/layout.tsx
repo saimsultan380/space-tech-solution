@@ -35,7 +35,7 @@ async function DashboardAuthenticatedLayout({
     const access = await canAccessDashboard(user.id, user.role);
     if (!access.allowed) {
       await logBlockedAccessOnce(user.id, access.reason);
-      redirect("/blocked-hours");
+      redirect(access.blockReason === "network" ? "/blocked-hours?reason=network" : "/blocked-hours");
     }
   }
   const themeColors = parseThemeColors(

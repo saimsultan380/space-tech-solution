@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import { formatCurrency } from "@/lib/utils";
+import { computePayslipTotals } from "@/lib/payslip-calc";
 import type { Payslip } from "@/lib/types";
 
 type PayslipBranding = {
@@ -139,13 +140,35 @@ async function buildPayslipPdfDoc(payslip: Payslip, branding?: Partial<PayslipBr
   doc.text("Deductions", 150.5, currentY + 6, { align: "center" });
   currentY += 9;
 
-  const totalAllowances = Number(payslip.basic_salary || 0) + Number(payslip.commission || 0);
+  const calc = computePayslipTotals(payslip);
+  const totalAllowances = calc.totalEarnings;
   const breakRows = [
-    [`Basic Salary = ${formatCurrency(Number(payslip.basic_salary || 0), currency)}`, `Late Attendance = ${payslip.late_attendance || 0}`],
-    [`Commission = ${formatCurrency(Number(payslip.commission || 0), currency)}`, `Leaves = ${payslip.leaves || 0}`],
-    ["", `Deductions = ${formatCurrency(Number(payslip.deductions || 0), currency)}`],
-    ["", `Advance (recovery) = ${formatCurrency(Number(payslip.advance || 0), currency)}`],
-    [`Total Pay and Allowances = ${formatCurrency(totalAllowances, currency)}`, `Net Pay = ${formatCurrency(Number(payslip.net_pay || 0), currency)}`],
+    [
+      `Basic Salary = ${formatCurrency(calc.basicSalary, currency)}`,
+      `Late (${calc.lateCount} × 350) = ${formatCurrency(calc.lateFine, currency)}`,
+    ],
+    [
+      `Commission = ${formatCurrency(calc.commission, currency)}`,
+      `Leaves (${calc.leaveCount}) = ${formatCurrency(calc.leaveDeduction, currency)}`,
+    ],
+    [
+      calc.allowances > 0
+        ? `Allowances = ${formatCurrency(calc.allowances, currency)}`
+        : "",
+      `Advance = ${formatCurrency(calc.advance, currency)}`,
+    ],
+    [
+      "",
+      `Loan = ${formatCurrency(calc.loan, currency)}${
+        calc.otherDeductions > 0
+          ? ` | Other = ${formatCurrency(calc.otherDeductions, currency)}`
+          : ""
+      }`,
+    ],
+    [
+      `Total Earnings = ${formatCurrency(totalAllowances, currency)}`,
+      `Total Deductions = ${formatCurrency(calc.totalDeductions, currency)}`,
+    ],
   ];
 
   breakRows.forEach((row, idx) => {
