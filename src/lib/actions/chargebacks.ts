@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { parsePageSize } from "@/lib/page-size";
 import { requireAuth, requireRole } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
@@ -546,80 +547,322 @@ async function fetchChargebackStatsFallback(
   };
 }
 
+export interface ExistingChargebackInfo {
+  id: string;
+  status: string;
+  date: string;
+  reason: string;
+  customer_name: string;
+  company_name: string;
+  amount: number | null;
+}
+
+export type CreateChargebackResult =
+  | { ok: true; id: string }
+  | {
+      ok: false;
+      code: "DUPLICATE_CHARGEBACK" | "SALE_NOT_FOUND" | "VALIDATION_ERROR" | "ERROR";
+      error: string;
+      existingChargeback?: ExistingChargebackInfo;
+    };
+
 export async function createChargeback(formData: {
   sale_id: string;
   date: string;
   reason: string;
   assigned_to: string;
   priority?: ChargebackPriority;
-}) {
-  const user = await requireRole(["super_admin", "processor", "sales_agent"]);
-  const supabase = await createClient();
+}): Promise<CreateChargebackResult> {
+  try {
+    const user = await requireRole(["super_admin", "processor", "sales_agent"]);
+    const supabase = await createClient();
 
-  if (!formData.assigned_to?.trim()) {
-    throw new Error("Please assign this chargeback to a user.");
-  }
+    if (!formData.sale_id?.trim()) {
+      return { ok: false, code: "VALIDATION_ERROR", error: "Please select a sale." };
+    }
+    if (!formData.assigned_to?.trim()) {
+      return { ok: false, code: "VALIDATION_ERROR", error: "Please assign this chargeback to a user." };
+    }
 
-  const { data: saleRow, error: saleErr } = await supabase
-    .from("sales")
-    .select("id, company_name, customer_name")
-    .eq("id", formData.sale_id)
-    .single();
-  if (saleErr || !saleRow) throw new Error(saleErr?.message || "Sale not found");
+    const { data: saleRow, error: saleErr } = await supabase
+      .from("sales")
+      .select("id, company_name, customer_name, charged_amount")
+      .eq("id", formData.sale_id)
+      .maybeSingle();
 
-  // Prevent duplicate chargebacks for the same sale
-  const { data: existingCb, error: cbCheckErr } = await supabase
-    .from("chargebacks")
-    .select("id, status, date, reason, created_at")
-    .eq("sale_id", formData.sale_id)
-    .order("created_at", { ascending: false });
+    if (saleErr || !saleRow) {
+      return {
+        ok: false,
+        code: "SALE_NOT_FOUND",
+        error: "Not Available in Portal: This sale could not be found in the CRM portal. Use Manual Chargeback to record it.",
+      };
+    }
 
-  if (cbCheckErr) {
-    console.error("[createChargeback] check error:", cbCheckErr.message);
-  }
+    // Prevent duplicate chargebacks for the same sale
+    const { data: existingCb } = await supabase
+      .from("chargebacks")
+      .select("id, status, date, reason, created_at")
+      .eq("sale_id", formData.sale_id)
+      .order("created_at", { ascending: false });
 
-  if (existingCb && existingCb.length > 0) {
-    const first = existingCb[0];
-    const cbDate = first.date || (first.created_at ? first.created_at.slice(0, 10) : "");
-    const custLabel =
-      (saleRow as { customer_name?: string })?.customer_name?.trim() ||
-      (saleRow as { company_name?: string })?.company_name ||
-      "";
-    throw new Error(
-      `Duplicate chargeback: A chargeback already exists for this sale${custLabel ? ` (${custLabel})` : ""} recorded on ${cbDate || "earlier"} (Status: ${first.status || "open"}). You cannot add duplicate chargebacks for the same sale.`
-    );
-  }
+    if (existingCb && existingCb.length > 0) {
+      const first = existingCb[0];
+      const cbDate = first.date || (first.created_at ? first.created_at.slice(0, 10) : "");
+      const custLabel = saleRow.customer_name?.trim() || saleRow.company_name || "Customer";
+      return {
+        ok: false,
+        code: "DUPLICATE_CHARGEBACK",
+        error: `Already a Chargeback: Recorded on ${cbDate || "earlier"} (Status: ${first.status || "open"}) for ${custLabel}.`,
+        existingChargeback: {
+          id: first.id,
+          status: first.status || "open",
+          date: cbDate,
+          reason: first.reason || "",
+          customer_name: custLabel,
+          company_name: saleRow.company_name || "",
+          amount: saleRow.charged_amount ?? null,
+        },
+      };
+    }
 
-  const { data: inserted, error } = await supabase.from("chargebacks").insert({
-    sale_id: formData.sale_id,
-    date: formData.date,
-    reason: formData.reason,
-    assigned_to: formData.assigned_to.trim(),
-    priority: formData.priority || "medium",
-  }).select("id").single();
+    const { data: inserted, error } = await supabase
+      .from("chargebacks")
+      .insert({
+        sale_id: formData.sale_id,
+        date: formData.date,
+        reason: formData.reason,
+        assigned_to: formData.assigned_to.trim(),
+        priority: formData.priority || "medium",
+      })
+      .select("id")
+      .single();
 
-  if (error) throw new Error(error.message);
+    if (error || !inserted) {
+      return {
+        ok: false,
+        code: "ERROR",
+        error: error?.message || "Failed to save chargeback.",
+      };
+    }
 
-  if (inserted?.id) {
     await recordChargebackActivity({
       supabase,
       chargebackId: inserted.id,
       actorId: user.id,
       eventType: "created",
-      details: `Chargeback created and assigned to ${(formData.assigned_to || "").trim()}.`,
+      details: `Chargeback created and assigned to ${formData.assigned_to.trim()}.`,
     });
+
+    await createNotification({
+      user_id: formData.assigned_to.trim(),
+      title: "New chargeback assigned to you",
+      body: `${user.full_name || "Admin"} assigned you a chargeback for sale "${saleRow.company_name}". Open Chargebacks to review.`,
+      type: "chargeback",
+    });
+
+    revalidatePath("/dashboard/chargebacks");
+    revalidatePath("/dashboard/sales");
+    revalidatePath("/dashboard");
+    return { ok: true, id: inserted.id };
+  } catch (err) {
+    return {
+      ok: false,
+      code: "ERROR",
+      error: err instanceof Error ? err.message : "Failed to create chargeback.",
+    };
   }
+}
 
-  await createNotification({
-    user_id: formData.assigned_to.trim(),
-    title: "New chargeback assigned to you",
-    body: `${user.full_name || "Admin"} assigned you a chargeback for sale "${(saleRow as { company_name: string }).company_name}". Open Chargebacks to review.`,
-    type: "chargeback",
-  });
+export async function createManualChargeback(input: {
+  customer_name: string;
+  customer_phone?: string;
+  customer_email?: string;
+  company_name?: string;
+  card_last_four?: string;
+  amount: number;
+  sale_date?: string;
+  date: string;
+  assigned_to: string;
+  priority?: ChargebackPriority;
+  reason: string;
+  raw_paste?: string;
+}): Promise<CreateChargebackResult> {
+  try {
+    const user = await requireRole(["super_admin", "processor", "sales_agent"]);
+    const supabase = await createClient();
+    const admin = createAdminClient();
 
-  revalidatePath("/dashboard/chargebacks");
-  revalidatePath("/dashboard/sales");
-  revalidatePath("/dashboard");
+    const customerName = input.customer_name.trim();
+    if (!customerName) {
+      return { ok: false, code: "VALIDATION_ERROR", error: "Customer name is required." };
+    }
+    if (!input.assigned_to?.trim()) {
+      return { ok: false, code: "VALIDATION_ERROR", error: "Please select an agent/assignee." };
+    }
+
+    const phone = (input.customer_phone || "").trim();
+    const email = (input.customer_email || "").trim().toLowerCase();
+    const companyName = (input.company_name || "").trim() || "Manual / External Sale";
+    const cardLastFour = (input.card_last_four || "").replace(/\D/g, "").slice(-4) || null;
+    const amount = Number.isFinite(Number(input.amount)) ? Math.max(0, Number(input.amount)) : 0;
+    const saleDate = (input.sale_date || "").trim() || input.date;
+
+    // Duplicate guard across existing portal sales by email, phone, or customer name + amount
+    const orParts: string[] = [];
+    if (email) orParts.push(`customer_email.ilike.${sanitizeFilterValue(email)}`);
+    if (phone) orParts.push(`customer_phone.ilike.%${sanitizeFilterValue(phone.slice(-7))}%`);
+    if (customerName) orParts.push(`customer_name.ilike.${sanitizeFilterValue(customerName)}`);
+
+    if (orParts.length > 0) {
+      const { data: candidateSales } = await admin
+        .from("sales")
+        .select("id, customer_name, company_name, charged_amount, customer_email, customer_phone")
+        .is("deleted_at", null)
+        .or(orParts.join(","))
+        .limit(20);
+
+      const matchingSaleIds = (candidateSales || [])
+        .filter((s) => {
+          const emailMatch = email && s.customer_email?.toLowerCase() === email;
+          const phoneMatch = phone && s.customer_phone && s.customer_phone.replace(/\D/g, "").endsWith(phone.replace(/\D/g, "").slice(-7));
+          const nameAmountMatch =
+            s.customer_name?.trim().toLowerCase() === customerName.toLowerCase() &&
+            (amount <= 0 || Math.abs(Number(s.charged_amount || 0) - amount) < 1);
+          return Boolean(emailMatch || phoneMatch || nameAmountMatch);
+        })
+        .map((s) => s.id);
+
+      if (matchingSaleIds.length > 0) {
+        const { data: dupCbs } = await admin
+          .from("chargebacks")
+          .select("id, sale_id, status, date, reason, created_at")
+          .in("sale_id", matchingSaleIds)
+          .order("created_at", { ascending: false })
+          .limit(1);
+
+        if (dupCbs && dupCbs.length > 0) {
+          const first = dupCbs[0];
+          const matchedSale = (candidateSales || []).find((s) => s.id === first.sale_id);
+          const cbDate = first.date || (first.created_at ? first.created_at.slice(0, 10) : "");
+          return {
+            ok: false,
+            code: "DUPLICATE_CHARGEBACK",
+            error: `Already a Chargeback: A chargeback for ${matchedSale?.customer_name || customerName} already exists (recorded ${cbDate || "earlier"}, Status: ${first.status || "open"}).`,
+            existingChargeback: {
+              id: first.id,
+              status: first.status || "open",
+              date: cbDate,
+              reason: first.reason || "",
+              customer_name: matchedSale?.customer_name || customerName,
+              company_name: matchedSale?.company_name || companyName,
+              amount: matchedSale?.charged_amount ?? amount,
+            },
+          };
+        }
+      }
+    }
+
+    // Reuse or create customer record
+    let customerId: string | null = null;
+    if (email) {
+      const { data: existingCust } = await admin
+        .from("customers")
+        .select("id")
+        .ilike("email", email)
+        .is("deleted_at", null)
+        .limit(1)
+        .maybeSingle();
+      if (existingCust) customerId = existingCust.id;
+    }
+    if (!customerId) {
+      const { data: newCust, error: custErr } = await admin
+        .from("customers")
+        .insert({
+          name: customerName,
+          email: email || `manual-${Date.now()}@no-email.local`,
+          phone: phone || "N/A",
+          source: "manual_chargeback",
+          created_by: user.id,
+        })
+        .select("id")
+        .single();
+      if (custErr || !newCust) {
+        return { ok: false, code: "ERROR", error: custErr?.message || "Failed to create customer record." };
+      }
+      customerId = newCust.id;
+    }
+
+    // Create historical sale row so all chargeback tables, exports & ledgers stay consistent
+    const { data: newSale, error: saleErr } = await admin
+      .from("sales")
+      .insert({
+        customer_id: customerId,
+        agent_id: input.assigned_to.trim(),
+        company_name: companyName,
+        merchant_name: companyName,
+        customer_name: customerName,
+        customer_email: email,
+        customer_phone: phone,
+        card_last_four: cardLastFour,
+        amount,
+        charged_amount: amount,
+        sale_date: saleDate,
+        billed_month: saleDate.slice(0, 7),
+        sale_type: "utility",
+        subtype: "new",
+        status: "approved",
+        sales_notes: "Manual historical sale recorded during chargeback entry (not originally in portal).",
+        sales_raw_data: input.raw_paste || "",
+      })
+      .select("id")
+      .single();
+
+    if (saleErr || !newSale) {
+      return { ok: false, code: "ERROR", error: saleErr?.message || "Failed to create manual sale record." };
+    }
+
+    const { data: inserted, error: cbErr } = await admin
+      .from("chargebacks")
+      .insert({
+        sale_id: newSale.id,
+        date: input.date,
+        reason: input.reason || "Manual chargeback (sale not originally in portal)",
+        assigned_to: input.assigned_to.trim(),
+        priority: input.priority || "medium",
+      })
+      .select("id")
+      .single();
+
+    if (cbErr || !inserted) {
+      return { ok: false, code: "ERROR", error: cbErr?.message || "Failed to create manual chargeback." };
+    }
+
+    await recordChargebackActivity({
+      supabase,
+      chargebackId: inserted.id,
+      actorId: user.id,
+      eventType: "created",
+      details: `Manual chargeback created for historical sale (${customerName}, $${amount.toFixed(2)}).`,
+    });
+
+    await createNotification({
+      user_id: input.assigned_to.trim(),
+      title: "New chargeback assigned to you",
+      body: `${user.full_name || "Admin"} assigned you a manual chargeback for "${customerName}" ($${amount.toFixed(2)}).`,
+      type: "chargeback",
+    });
+
+    revalidatePath("/dashboard/chargebacks");
+    revalidatePath("/dashboard/sales");
+    revalidatePath("/dashboard");
+    return { ok: true, id: inserted.id };
+  } catch (err) {
+    return {
+      ok: false,
+      code: "ERROR",
+      error: err instanceof Error ? err.message : "Failed to create manual chargeback.",
+    };
+  }
 }
 
 export async function updateChargebackStatus(id: string, status: ChargebackStatus) {

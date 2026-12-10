@@ -720,7 +720,16 @@ export function ChargebacksClient({ chargebacksResponse, userRole, assignees }: 
         </CardContent>
       </Card>
 
-      {showForm && <ChargebackFormDialog open onClose={() => setShowForm(false)} />}
+      {showForm && (
+        <ChargebackFormDialog
+          open
+          onClose={() => setShowForm(false)}
+          onOpenExistingCase={(cbId) => {
+            setShowForm(false);
+            setActiveCaseId(cbId);
+          }}
+        />
+      )}
       <ChargebackCaseDialog open={!!activeCaseId} chargebackId={activeCaseId} onClose={() => setActiveCaseId(null)} />
     </div>
   );
