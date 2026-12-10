@@ -351,6 +351,9 @@ export interface Payslip {
   advance?: number;
   late_attendance?: number;
   leaves?: number;
+  total_loan?: number;
+  paid_loan?: number;
+  remaining_loan?: number;
   paid_through?: string | null;
   bank_account_no?: string | null;
   bank_branch?: string | null;

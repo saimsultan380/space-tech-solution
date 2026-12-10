@@ -66,6 +66,7 @@ interface CreatePayslipInput {
   advance?: number;
   late_attendance?: number;
   leaves?: number;
+  total_loan?: number;
   paid_through?: string;
   bank_account_no?: string;
   bank_branch?: string;
@@ -361,6 +362,59 @@ async function computePayslipAttendanceSummary(
   return {
     late_attendance: lateCount,
     leaves: leaveDays,
+  };
+}
+
+export async function getEmployeeLoanSummary(
+  userId: string,
+  excludePayslipId?: string,
+): Promise<{
+  total_loan: number;
+  previous_paid_loan: number;
+  previous_remaining_loan: number;
+}> {
+  await requireRole(["super_admin"]);
+  if (!userId) {
+    return { total_loan: 0, previous_paid_loan: 0, previous_remaining_loan: 0 };
+  }
+  const supabase = await createClient();
+  let query = supabase
+    .from("payslips")
+    .select("id, bonus, total_loan, period_end" as any)
+    .eq("user_id", userId)
+    .order("period_end", { ascending: false });
+
+  if (excludePayslipId) {
+    query = query.neq("id", excludePayslipId);
+  }
+
+  const { data, error } = await query;
+  if (error || !data) {
+    // Fallback if total_loan column isn't migrated yet: still sum `bonus` (loan deductions)
+    const { data: fallbackRows } = await supabase
+      .from("payslips")
+      .select("id, bonus")
+      .eq("user_id", userId);
+    const prevPaid = (fallbackRows || [])
+      .filter((r) => !excludePayslipId || r.id !== excludePayslipId)
+      .reduce((sum, r) => sum + Math.max(0, Number(r.bonus || 0)), 0);
+    return { total_loan: 0, previous_paid_loan: prevPaid, previous_remaining_loan: 0 };
+  }
+
+  const rows = (data as unknown as Array<{ id: string; bonus: number; total_loan?: number }>) || [];
+  const previousPaid = rows.reduce(
+    (sum, r) => sum + Math.max(0, Number(r.bonus || 0)),
+    0,
+  );
+  const latestTotalLoan = Number(
+    rows.find((r) => Number(r.total_loan || 0) > 0)?.total_loan || 0,
+  );
+  const remaining = Math.max(0, latestTotalLoan - previousPaid);
+
+  return {
+    total_loan: latestTotalLoan,
+    previous_paid_loan: previousPaid,
+    previous_remaining_loan: remaining,
   };
 }
 
@@ -722,6 +776,21 @@ export async function createPayslip(input: CreatePayslipInput) {
 
   if (error) throw new Error(error.message);
 
+  if (data?.id) {
+    const loanSummary = await getEmployeeLoanSummary(input.user_id, data.id);
+    const totalLoan = Math.max(0, Number(input.total_loan ?? loanSummary.total_loan ?? 0));
+    const paidLoan = Math.round((loanSummary.previous_paid_loan + bonus) * 100) / 100;
+    const remainingLoan = Math.max(0, Math.round((totalLoan - paidLoan) * 100) / 100);
+    await supabase
+      .from("payslips")
+      .update({
+        total_loan: totalLoan,
+        paid_loan: paidLoan,
+        remaining_loan: remainingLoan,
+      } as any)
+      .eq("id", data.id);
+  }
+
   if (status === "paid") {
     await createNotification({
       user_id: input.user_id,
@@ -834,6 +903,19 @@ export async function updatePayslip(input: UpdatePayslipInput) {
     .eq("id", input.id);
 
   if (error) throw new Error(error.message);
+
+  const loanSummary = await getEmployeeLoanSummary(input.user_id, input.id);
+  const totalLoan = Math.max(0, Number(input.total_loan ?? loanSummary.total_loan ?? 0));
+  const paidLoan = Math.round((loanSummary.previous_paid_loan + bonus) * 100) / 100;
+  const remainingLoan = Math.max(0, Math.round((totalLoan - paidLoan) * 100) / 100);
+  await supabase
+    .from("payslips")
+    .update({
+      total_loan: totalLoan,
+      paid_loan: paidLoan,
+      remaining_loan: remainingLoan,
+    } as any)
+    .eq("id", input.id);
 
   if (status === "paid") {
     await createNotification({

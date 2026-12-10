@@ -158,7 +158,9 @@ async function buildPayslipPdfDoc(payslip: Payslip, branding?: Partial<PayslipBr
       `Advance = ${formatCurrency(calc.advance, currency)}`,
     ],
     [
-      "",
+      Number(payslip.total_loan || 0) > 0 || Number(payslip.paid_loan || 0) > 0
+        ? `Paid Loan = ${formatCurrency(Number(payslip.paid_loan || calc.loan), currency)} (Rem: ${formatCurrency(Number(payslip.remaining_loan || 0), currency)})`
+        : "",
       `Loan = ${formatCurrency(calc.loan, currency)}${
         calc.otherDeductions > 0
           ? ` | Other = ${formatCurrency(calc.otherDeductions, currency)}`

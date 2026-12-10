@@ -200,10 +200,16 @@ export function PayslipDetailDialog({
                   currency={payslip.currency}
                 />
                 <BreakdownRow
-                  label="Loan"
+                  label="Loan Deduction"
                   value={calc.loan}
                   currency={payslip.currency}
                 />
+                {(Number(payslip.total_loan || 0) > 0 || Number(payslip.paid_loan || 0) > 0) && (
+                  <div className="flex items-center justify-between text-xs text-muted-foreground pl-2 border-l-2 border-border">
+                    <span>Paid Loan: {formatCurrency(Number(payslip.paid_loan || calc.loan), payslip.currency)}</span>
+                    <span>Remaining: {formatCurrency(Number(payslip.remaining_loan || 0), payslip.currency)}</span>
+                  </div>
+                )}
                 {calc.otherDeductions > 0 && (
                   <BreakdownRow
                     label="Other Deductions"

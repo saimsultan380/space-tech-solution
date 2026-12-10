@@ -17,6 +17,7 @@ import {
   updatePayslip,
   getEmployeeRevenueAndChargebacks,
   getPayslipAttendanceSummary,
+  getEmployeeLoanSummary,
 } from "@/lib/actions/payslips";
 import type { Payslip, PayslipStatus } from "@/lib/types";
 import { formatCnic, cn } from "@/lib/utils";
@@ -89,6 +90,7 @@ export function PayslipFormDialog({
     allowances: initialPayslip ? String(initialPayslip.allowances) : "0",
     deductions: initialPayslip ? String(initialPayslip.deductions) : "0",
     bonus: initialPayslip ? String(initialPayslip.bonus) : "0",
+    total_loan: initialPayslip?.total_loan ? String(initialPayslip.total_loan) : "0",
     status: initialPayslip?.status || "processed",
     // New fields
     employee_id_display: initialEmployeeId,
@@ -134,6 +136,7 @@ export function PayslipFormDialog({
       allowances: initialPayslip ? String(initialPayslip.allowances) : "0",
       deductions: initialPayslip ? String(initialPayslip.deductions) : "0",
       bonus: initialPayslip ? String(initialPayslip.bonus) : "0",
+      total_loan: initialPayslip?.total_loan ? String(initialPayslip.total_loan) : "0",
       status: initialPayslip?.status || "processed",
       // New fields
       employee_id_display: resolvedEmployeeId,
@@ -267,6 +270,29 @@ export function PayslipFormDialog({
     );
   }, [form.user_id, form.period_start, form.period_end, mode, calculateRevenueAndChargebacks]);
 
+  const [previousPaidLoan, setPreviousPaidLoan] = useState(0);
+
+  useEffect(() => {
+    if (!open || !form.user_id) {
+      setPreviousPaidLoan(0);
+      return;
+    }
+    let cancelled = false;
+    void getEmployeeLoanSummary(form.user_id, initialPayslip?.id).then((res) => {
+      if (cancelled) return;
+      setPreviousPaidLoan(res.previous_paid_loan);
+      if (mode === "create" && res.total_loan > 0) {
+        setForm((prev) => ({
+          ...prev,
+          total_loan: String(res.total_loan),
+        }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, form.user_id, mode, initialPayslip?.id]);
+
   useEffect(() => {
     if (mode === "create" && form.user_id) {
       const emp = employeeMap.get(form.user_id);
@@ -310,6 +336,9 @@ export function PayslipFormDialog({
     deductions: form.deductions,
   });
   const netPay = calc.netPay;
+  const totalLoanNum = Math.max(0, Number(form.total_loan || 0));
+  const paidLoanAfterThis = Math.round((previousPaidLoan + calc.loan) * 100) / 100;
+  const remainingLoanAfterThis = Math.max(0, Math.round((totalLoanNum - paidLoanAfterThis) * 100) / 100);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -326,6 +355,7 @@ export function PayslipFormDialog({
         allowances: Number(form.allowances || 0),
         deductions: Number(form.deductions || 0),
         bonus: Number(form.bonus || 0),
+        total_loan: Number(form.total_loan || 0),
         currency: "PKR",
         status: form.status as "processed" | "paid",
         // New fields
@@ -368,6 +398,7 @@ export function PayslipFormDialog({
           allowances: "0",
           deductions: "0",
           bonus: "0",
+          total_loan: "0",
           status: "processed",
           employee_id_display: "",
           joining_date: "",
@@ -808,17 +839,38 @@ export function PayslipFormDialog({
               }
               required
             />
+            <div className="space-y-1">
+              <Input
+                id="bonus"
+                label="Loan Deduction (This Month)"
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.bonus}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, bonus: e.target.value }))
+                }
+                required
+              />
+              {(totalLoanNum > 0 || paidLoanAfterThis > 0) && (
+                <p className="text-[11px] text-muted-foreground">
+                  Paid Loan: <strong className="text-foreground">{paidLoanAfterThis.toLocaleString()}</strong>
+                  {totalLoanNum > 0 && (
+                    <> · Remaining: <strong className="text-foreground">{remainingLoanAfterThis.toLocaleString()}</strong></>
+                  )}
+                </p>
+              )}
+            </div>
             <Input
-              id="bonus"
-              label="Loan (Deduction)"
+              id="total_loan"
+              label="Total Loan Taken (Tracker)"
               type="number"
               min="0"
               step="0.01"
-              value={form.bonus}
+              value={form.total_loan}
               onChange={(e) =>
-                setForm((prev) => ({ ...prev, bonus: e.target.value }))
+                setForm((prev) => ({ ...prev, total_loan: e.target.value }))
               }
-              required
             />
             <Input
               id="commission"
