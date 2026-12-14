@@ -294,11 +294,11 @@ export async function detectFaceLivenessMetrics(
       await warmUpPromise;
     }
 
-    const canvas = captureVideoSnapshot(video, 256);
+    const canvas = captureVideoSnapshot(video, 320);
     const detection = await faceapi
       .detectSingleFace(
         canvas,
-        new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.32 }),
+        new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.38 }),
       )
       .withFaceLandmarks();
 

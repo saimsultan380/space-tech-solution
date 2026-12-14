@@ -164,14 +164,27 @@ export function FaceLogin({ embedded = false, onSwitchToPassword }: FaceLoginPro
 
     const runLivenessAndAuth = async () => {
       const startTime = Date.now();
-      let maxOpenEar = 0;
-      let openFrameCount = 0;
+      const recentOpenEars: number[] = [];
       let eyesClosedSeen = false;
       let minClosedEar = Infinity;
       let closedAt = 0;
-      let blinkAnchor: { centerX: number; centerY: number; boxWidth: number } | null = null;
+      let blinkAnchor: {
+        centerX: number;
+        centerY: number;
+        boxWidth: number;
+        yawRatio: number;
+      } | null = null;
       let hasOpenSnapshot = false;
       const openFrameCanvas = document.createElement("canvas");
+
+      const getMedianEar = (values: number[]): number => {
+        if (values.length === 0) return 0;
+        const sorted = [...values].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        return sorted.length % 2 === 0
+          ? (sorted[mid - 1] + sorted[mid]) / 2
+          : sorted[mid];
+      };
 
       while (!cancelled) {
         if (Date.now() - startTime > LIVENESS_TIMEOUT_MS) {
@@ -190,21 +203,25 @@ export function FaceLogin({ embedded = false, onSwitchToPassword }: FaceLoginPro
         const metrics = await detectFaceLivenessMetrics(video);
         if (cancelled) return;
 
-        if (!metrics) {
-          setLivenessHint("Center your face inside the circle");
+        if (!metrics || metrics.boxWidth < 70) {
+          setLivenessHint(
+            metrics ? "Move slightly closer to the camera" : "Center your face inside the circle",
+          );
           await new Promise((r) => setTimeout(r, 25));
           continue;
         }
 
-        const isFrontal = metrics.yawRatio >= 0.33 && metrics.yawRatio <= 0.67;
+        const isFrontal = metrics.yawRatio >= 0.34 && metrics.yawRatio <= 0.66;
+        const currentBaseline = getMedianEar(recentOpenEars);
 
-        if (!eyesClosedSeen && metrics.ear >= 0.205) {
-          if (metrics.ear > maxOpenEar) {
-            maxOpenEar = metrics.ear;
+        // Calibrate true open-eye EAR using rolling median (immune to 1-frame noise spikes)
+        if (!eyesClosedSeen && metrics.ear >= 0.215) {
+          if (recentOpenEars.length < 4 || metrics.ear >= currentBaseline * 0.9) {
+            recentOpenEars.push(metrics.ear);
+            if (recentOpenEars.length > 8) recentOpenEars.shift();
           }
-          if (metrics.ear >= maxOpenEar * 0.91) {
-            openFrameCount++;
-            // Zero-cost 2D canvas copy (~0.15ms) so we never stall blink polling with ResNet inference
+
+          if (recentOpenEars.length >= 4 && metrics.ear >= currentBaseline * 0.94) {
             if (isFrontal || !hasOpenSnapshot) {
               captureVideoSnapshot(video, 320, openFrameCanvas);
               hasOpenSnapshot = true;
@@ -212,19 +229,21 @@ export function FaceLogin({ embedded = false, onSwitchToPassword }: FaceLoginPro
           }
         }
 
-        // Require at least 2 open-eye frames (~35ms) to establish the user's natural eye baseline
-        if (openFrameCount < 2 || maxOpenEar < 0.205) {
+        // Require at least 4 stable open-eye frames (~80ms) before arming blink detection
+        const baselineEar = getMedianEar(recentOpenEars);
+        if (recentOpenEars.length < 4 || baselineEar < 0.215) {
           continue;
         }
 
-        const baselineEar = maxOpenEar;
+        // Genuine eyelid closure requires a clear >=23% relative drop AND >=0.055 EAR drop
+        // (static photos/screens only produce ~0.015-0.03 landmark jitter).
         const earDrop = baselineEar - metrics.ear;
-        const isBlinkDip =
-          (earDrop >= 0.022 && metrics.ear <= baselineEar * 0.9) ||
-          (baselineEar >= 0.25 && metrics.ear <= 0.235);
+        const isGenuineBlinkDip =
+          (earDrop >= 0.055 && metrics.ear <= baselineEar * 0.77) ||
+          (baselineEar >= 0.255 && metrics.ear <= 0.205 && earDrop >= 0.048);
 
         if (!eyesClosedSeen) {
-          if (isBlinkDip) {
+          if (isGenuineBlinkDip) {
             eyesClosedSeen = true;
             minClosedEar = metrics.ear;
             closedAt = Date.now();
@@ -232,45 +251,46 @@ export function FaceLogin({ embedded = false, onSwitchToPassword }: FaceLoginPro
               centerX: metrics.centerX,
               centerY: metrics.centerY,
               boxWidth: metrics.boxWidth,
+              yawRatio: metrics.yawRatio,
             };
-            setLivenessHint("Blink detected — unlocking...");
+            setLivenessHint("Blink detected — hold steady...");
           }
           continue;
         }
 
-        // Eyes were seen dipping; track minimum EAR and check for natural reopen
+        // Reject phone tilting/wobbling during the blink: a real blink happens with a steady head
+        if (blinkAnchor) {
+          const shift = Math.hypot(
+            metrics.centerX - blinkAnchor.centerX,
+            metrics.centerY - blinkAnchor.centerY,
+          );
+          const yawShift = Math.abs(metrics.yawRatio - blinkAnchor.yawRatio);
+          if (shift > blinkAnchor.boxWidth * 0.14 || yawShift > 0.07) {
+            eyesClosedSeen = false;
+            minClosedEar = Infinity;
+            blinkAnchor = null;
+            setLivenessHint("Hold head steady & blink once");
+            continue;
+          }
+        }
+
         if (metrics.ear < minClosedEar) {
           minClosedEar = metrics.ear;
         }
 
-        // If eyes stayed "closed" > 1.2s (e.g. user looked down), reset baseline cleanly
-        if (Date.now() - closedAt > 1200) {
+        // If eyes stayed lowered > 1.1s (e.g. looking away), reset baseline cleanly
+        if (Date.now() - closedAt > 1100) {
           eyesClosedSeen = false;
           minClosedEar = Infinity;
-          maxOpenEar = metrics.ear > 0.21 ? metrics.ear : 0;
-          openFrameCount = maxOpenEar > 0 ? 1 : 0;
+          recentOpenEars.length = 0;
           setLivenessHint("Look straight & blink once to unlock");
           continue;
         }
 
         const reopened =
-          metrics.ear >= minClosedEar + 0.015 && metrics.ear >= baselineEar * 0.905;
+          metrics.ear >= baselineEar * 0.9 && metrics.ear >= minClosedEar + 0.045;
 
         if (reopened) {
-          if (blinkAnchor) {
-            const shift = Math.hypot(
-              metrics.centerX - blinkAnchor.centerX,
-              metrics.centerY - blinkAnchor.centerY,
-            );
-            if (shift > blinkAnchor.boxWidth * 0.42) {
-              eyesClosedSeen = false;
-              minClosedEar = Infinity;
-              blinkAnchor = null;
-              setLivenessHint("Hold steady & blink once");
-              continue;
-            }
-          }
-
           setLivenessStage("verifying");
           setLivenessHint("Unlocking...");
 
