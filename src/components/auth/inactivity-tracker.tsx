@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useCallback, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
   Dialog,
@@ -22,7 +21,6 @@ export function InactivityTracker({
   timeoutMs = 30 * 60 * 1000, // 30 minutes default
   warningMs = 60 * 1000, // 1 minute warning
 }: InactivityTrackerProps) {
-  const router = useRouter();
   const [showWarning, setShowWarning] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(Math.floor(warningMs / 1000));
   
@@ -31,11 +29,15 @@ export function InactivityTracker({
   const countdownRef = useRef<NodeJS.Timeout | null>(null);
 
   const logout = useCallback(async () => {
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push("/login");
-    router.refresh();
-  }, [router]);
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+    } catch {
+      // ignore network error on automatic sign-out
+    } finally {
+      window.location.replace("/login?inactive=1");
+    }
+  }, []);
 
   const resetTimers = useCallback(() => {
     // Clear existing timers

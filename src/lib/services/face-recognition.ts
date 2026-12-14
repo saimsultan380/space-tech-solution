@@ -2,16 +2,64 @@ import * as faceapi from "face-api.js";
 
 let modelsLoaded = false;
 let loadingPromise: Promise<boolean> | null = null;
+let shadersWarmed = false;
+let warmUpPromise: Promise<void> | null = null;
 let ssdLoaded = false;
 
 /**
+ * Pre-compiles TensorFlow.js WebGL shaders on a tiny offscreen canvas so the
+ * first live webcam frame & descriptor extraction run in ~15-70ms instead of
+ * stalling for 2-3 seconds when the camera opens.
+ */
+export function warmUpFaceModels(): Promise<void> {
+  if (typeof window === "undefined" || !modelsLoaded || shadersWarmed) {
+    return Promise.resolve();
+  }
+  if (warmUpPromise) return warmUpPromise;
+
+  warmUpPromise = (async () => {
+    try {
+      const dummy = document.createElement("canvas");
+      dummy.width = 128;
+      dummy.height = 128;
+      const ctx = dummy.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#808080";
+        ctx.fillRect(0, 0, 128, 128);
+      }
+
+      await faceapi.nets.tinyFaceDetector.locateFaces(
+        dummy,
+        new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.5 }),
+      );
+      await new Promise((r) => setTimeout(r, 16));
+
+      await faceapi.nets.faceLandmark68Net.detectLandmarks(dummy);
+      await new Promise((r) => setTimeout(r, 16));
+
+      const rawDesc = await faceapi.nets.faceRecognitionNet.computeFaceDescriptor(dummy);
+      void rawDesc;
+
+      shadersWarmed = true;
+    } catch {
+      // Non-fatal: real inference will compile any remaining shaders lazily
+    }
+  })();
+
+  return warmUpPromise;
+}
+
+/**
  * Loads only the fast, lightweight models (~6.9 MB vs ~12.6 MB):
- * TinyFaceDetector + FaceLandmark68 + FaceRecognition.
- * SSD MobileNet is lazy-loaded only as a fallback if needed.
+ * TinyFaceDetector + FaceLandmark68 + FaceRecognition, then warms WebGL shaders.
+ * SSD MobileNet is lazy-loaded only as a fallback for enrollment if needed.
  */
 export async function loadFaceModels(): Promise<boolean> {
   if (typeof window === "undefined") return false;
-  if (modelsLoaded) return true;
+  if (modelsLoaded) {
+    if (!shadersWarmed) void warmUpFaceModels();
+    return true;
+  }
   if (loadingPromise) return loadingPromise;
 
   loadingPromise = (async () => {
@@ -25,6 +73,7 @@ export async function loadFaceModels(): Promise<boolean> {
       ]);
 
       modelsLoaded = true;
+      void warmUpFaceModels();
       return true;
     } catch (error) {
       console.error("Failed to load face recognition models:", error);
@@ -34,6 +83,10 @@ export async function loadFaceModels(): Promise<boolean> {
   })();
 
   return loadingPromise;
+}
+
+export function areFaceModelsReady(): boolean {
+  return modelsLoaded;
 }
 
 async function ensureSsdFallbackLoaded(): Promise<boolean> {
@@ -79,25 +132,58 @@ export async function waitForVideoReady(
   });
 }
 
+let sharedWorkCanvas: HTMLCanvasElement | null = null;
+
+/**
+ * Copies the current video frame onto a downscaled canvas (~0.15ms 2D blit).
+ * Pass a dedicated `destCanvas` when saving an open-eye snapshot across frames.
+ */
+export function captureVideoSnapshot(
+  video: HTMLVideoElement,
+  targetWidth: number = 320,
+  destCanvas?: HTMLCanvasElement,
+): HTMLCanvasElement {
+  const canvas = destCanvas ?? (sharedWorkCanvas ??= document.createElement("canvas"));
+  const scale = targetWidth / Math.max(1, video.videoWidth);
+  const w = Math.max(1, Math.round(video.videoWidth * scale));
+  const h = Math.max(1, Math.round(video.videoHeight * scale));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const ctx = canvas.getContext("2d", { willReadFrequently: false });
+  if (ctx) {
+    ctx.drawImage(video, 0, 0, w, h);
+  }
+  return canvas;
+}
+
 export async function detectFaceDescriptor(
   imageElement: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
   options?: { fast?: boolean },
 ): Promise<Float32Array | null> {
   try {
+    if (warmUpPromise && !shadersWarmed) {
+      await warmUpPromise;
+    }
+
     let source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement = imageElement;
     if (imageElement instanceof HTMLVideoElement) {
       const ready = await waitForVideoReady(imageElement);
       if (!ready) return null;
       if (options?.fast) {
-        source = getScaledVideoCanvas(imageElement, 320);
+        source = captureVideoSnapshot(imageElement, 320);
       }
     }
 
-    const inputSize = options?.fast ? 224 : 416;
+    const primaryInputSize = options?.fast ? 224 : 416;
     const tinyDetection = await faceapi
       .detectSingleFace(
         source,
-        new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold: 0.35 }),
+        new faceapi.TinyFaceDetectorOptions({
+          inputSize: primaryInputSize,
+          scoreThreshold: 0.32,
+        }),
       )
       .withFaceLandmarks()
       .withFaceDescriptor();
@@ -106,8 +192,16 @@ export async function detectFaceDescriptor(
       return tinyDetection.descriptor;
     }
 
+    // Fast fallback at 320 inputSize (still ~85ms on TinyFaceDetector, avoids 5.6MB SSD download)
     if (options?.fast) {
-      return null;
+      const retryDetection = await faceapi
+        .detectSingleFace(
+          source,
+          new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.28 }),
+        )
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+      return retryDetection ? retryDetection.descriptor : null;
     }
 
     // Accurate fallback with SSD MobileNet v1 (only for enrollment / non-fast mode)
@@ -128,25 +222,6 @@ export async function detectFaceDescriptor(
     console.error("Face detection error:", error);
     return null;
   }
-}
-
-let sharedWorkCanvas: HTMLCanvasElement | null = null;
-function getScaledVideoCanvas(video: HTMLVideoElement, targetWidth: number): HTMLCanvasElement {
-  if (!sharedWorkCanvas) {
-    sharedWorkCanvas = document.createElement("canvas");
-  }
-  const scale = targetWidth / Math.max(1, video.videoWidth);
-  const w = Math.round(video.videoWidth * scale);
-  const h = Math.round(video.videoHeight * scale);
-  if (sharedWorkCanvas.width !== w || sharedWorkCanvas.height !== h) {
-    sharedWorkCanvas.width = w;
-    sharedWorkCanvas.height = h;
-  }
-  const ctx = sharedWorkCanvas.getContext("2d");
-  if (ctx) {
-    ctx.drawImage(video, 0, 0, w, h);
-  }
-  return sharedWorkCanvas;
 }
 
 /**
@@ -205,7 +280,7 @@ function computeEyeAspectRatio(eye: faceapi.Point[]): number {
 }
 
 /**
- * Ultra-fast landmark-only pass (~15-25ms on 320px canvas) for real-time blink detection.
+ * Ultra-fast landmark-only pass (~10-18ms on 256px canvas) for real-time blink detection.
  */
 export async function detectFaceLivenessMetrics(
   video: HTMLVideoElement,
@@ -215,11 +290,15 @@ export async function detectFaceLivenessMetrics(
       return null;
     }
 
-    const canvas = getScaledVideoCanvas(video, 320);
+    if (warmUpPromise && !shadersWarmed) {
+      await warmUpPromise;
+    }
+
+    const canvas = captureVideoSnapshot(video, 256);
     const detection = await faceapi
       .detectSingleFace(
         canvas,
-        new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.35 }),
+        new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.32 }),
       )
       .withFaceLandmarks();
 

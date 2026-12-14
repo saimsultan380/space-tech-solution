@@ -165,10 +165,15 @@ export function Header({
 
   const performSignOut = async () => {
     startLoading();
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push("/login");
-    router.refresh();
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+    } catch {
+      // ignore signOut network errors and force clean redirect
+    } finally {
+      queryClient.clear();
+      window.location.replace("/login");
+    }
   };
 
   const handleSignOut = async () => {

@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
+import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logLoginAttempt } from "@/lib/actions/login-logs";
@@ -115,62 +117,77 @@ export async function authenticateWithFace(data: FaceAuthAttempt): Promise<{
   const supabaseAdmin = createAdminClient();
   const normalizedEmail = data.email?.trim().toLowerCase() || "";
 
+  let reqIp: string | null = data.ipAddress ?? null;
+  let reqUa: string | null = data.userAgent ?? null;
   try {
-    let matchedUser: {
+    const h = await headers();
+    if (!reqIp) {
+      reqIp = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || null;
+    }
+    if (!reqUa) {
+      reqUa = h.get("user-agent") || null;
+    }
+  } catch {
+    // ignore outside request context
+  }
+
+  try {
+    type CandidateUser = {
       id: string;
       email: string;
       full_name: string;
       role: string;
       is_active: boolean | null;
-    } | null = null;
+    };
+
+    let matchedUser: CandidateUser | null = null;
     let bestDistance = Infinity;
 
-    // Look up the typed email (case-insensitive, exact). If it doesn't match any account
-    // (typo / old email), fall back to face-only matching instead of failing.
-    let userData: {
-      id: string;
-      email: string;
-      full_name: string;
-      role: string;
-      is_active: boolean | null;
-    } | null = null;
-    if (normalizedEmail) {
-      const { data: candidates } = await supabaseAdmin
-        .from("users")
-        .select("id, email, full_name, role, is_active")
-        .is("deleted_at", null)
-        .ilike("email", normalizedEmail.replace(/[\\%_]/g, (c) => `\\${c}`))
-        .limit(1);
-      userData = candidates?.[0] ?? null;
-    }
+    // Fetch active enrolled faces (and optional typed-email user check) in a single parallel roundtrip
+    const [emailLookupRes, enrollmentsRes] = await Promise.all([
+      normalizedEmail
+        ? supabaseAdmin
+            .from("users")
+            .select("id, email, full_name, role, is_active")
+            .is("deleted_at", null)
+            .ilike("email", normalizedEmail.replace(/[\\%_]/g, (c) => `\\${c}`))
+            .limit(1)
+        : Promise.resolve({ data: null }),
+      supabaseAdmin
+        .from("user_face_data")
+        .select("user_id, face_descriptor, user:users(id, email, full_name, role, is_active)")
+        .eq("is_active", true),
+    ]);
+
+    const userData: CandidateUser | null = emailLookupRes.data?.[0] ?? null;
+    const enrollments = enrollmentsRes.data ?? [];
 
     if (userData) {
       // 1-to-1 verification for a specific user email
-
       if (userData.is_active === false) {
-        await logLoginAttempt({
-          userId: userData.id,
-          status: "blocked_inactive",
-          userAgent: data.userAgent ?? null,
-          reason: "Account inactive during face login",
+        after(async () => {
+          await logLoginAttempt({
+            userId: userData.id,
+            status: "blocked_inactive",
+            ipAddress: reqIp,
+            userAgent: reqUa,
+            reason: "Account inactive during face login",
+          });
         });
         return { success: false, error: "Your account is inactive. Please contact your administrator." };
       }
 
-      const { data: faceData, error: faceError } = await supabaseAdmin
-        .from("user_face_data")
-        .select("face_descriptor")
-        .eq("user_id", userData.id)
-        .eq("is_active", true)
-        .maybeSingle();
+      const enrolledRow = enrollments.find((row) => row.user_id === userData.id);
 
-      if (faceError || !faceData || !isValidDescriptor(faceData.face_descriptor)) {
-        await logFaceAuthAttempt({
-          userId: userData.id,
-          success: false,
-          error: "No face data registered",
-          ipAddress: data.ipAddress,
-          userAgent: data.userAgent,
+      if (!enrolledRow || !isValidDescriptor(enrolledRow.face_descriptor)) {
+        after(async () => {
+          await logFaceAuthAttempt({
+            userId: userData.id,
+            success: false,
+            error: "No face data registered",
+            ipAddress: reqIp ?? undefined,
+            userAgent: reqUa ?? undefined,
+          });
         });
         return {
           success: false,
@@ -178,30 +195,27 @@ export async function authenticateWithFace(data: FaceAuthAttempt): Promise<{
         };
       }
 
-      bestDistance = calculateEuclideanDistance(faceData.face_descriptor, data.faceDescriptor);
+      bestDistance = calculateEuclideanDistance(enrolledRow.face_descriptor, data.faceDescriptor);
       const EMAIL_MATCH_THRESHOLD = 0.52;
 
       if (bestDistance >= EMAIL_MATCH_THRESHOLD) {
-        await logFaceAuthAttempt({
-          userId: userData.id,
-          success: false,
-          confidenceScore: bestDistance,
-          error: "Face not matched",
-          ipAddress: data.ipAddress,
-          userAgent: data.userAgent,
+        after(async () => {
+          await logFaceAuthAttempt({
+            userId: userData.id,
+            success: false,
+            confidenceScore: bestDistance,
+            error: "Face not matched",
+            ipAddress: reqIp ?? undefined,
+            userAgent: reqUa ?? undefined,
+          });
         });
         return { success: false, error: "Face did not match. Ensure good lighting and look straight at the camera." };
       }
 
       matchedUser = userData;
     } else {
-      // 1-to-N face unlock across active enrolled users (no email, or email not found)
-      const { data: enrollments, error: enrollErr } = await supabaseAdmin
-        .from("user_face_data")
-        .select("user_id, face_descriptor, user:users(id, email, full_name, role, is_active)")
-        .eq("is_active", true);
-
-      if (enrollErr || !enrollments || enrollments.length === 0) {
+      // 1-to-N face unlock across active enrolled users (no email, or email typo fallback)
+      if (enrollmentsRes.error || enrollments.length === 0) {
         return {
           success: false,
           error: "No faces registered yet. Sign in with your password first and register your face in Settings → Face Auth.",
@@ -224,19 +238,23 @@ export async function authenticateWithFace(data: FaceAuthAttempt): Promise<{
         }
       }
 
-      const QUICK_MATCH_THRESHOLD = 0.46;
+      const QUICK_MATCH_THRESHOLD = 0.47;
       const AMBIGUITY_MARGIN = 0.05;
       const unambiguous =
         secondBestDistance === Infinity || secondBestDistance - bestDistance >= AMBIGUITY_MARGIN;
 
       if (!matchedUser || bestDistance >= QUICK_MATCH_THRESHOLD || !unambiguous) {
-        await logFaceAuthAttempt({
-          userId: null,
-          success: false,
-          confidenceScore: Number.isFinite(bestDistance) ? bestDistance : undefined,
-          error: !unambiguous ? "Ambiguous match - email required" : "Face not matched",
-          ipAddress: data.ipAddress,
-          userAgent: data.userAgent,
+        const errLabel = !unambiguous ? "Ambiguous match - email required" : "Face not matched";
+        const distForLog = Number.isFinite(bestDistance) ? bestDistance : undefined;
+        after(async () => {
+          await logFaceAuthAttempt({
+            userId: null,
+            success: false,
+            confidenceScore: distForLog,
+            error: errLabel,
+            ipAddress: reqIp ?? undefined,
+            userAgent: reqUa ?? undefined,
+          });
         });
         return {
           success: false,
@@ -247,14 +265,7 @@ export async function authenticateWithFace(data: FaceAuthAttempt): Promise<{
       }
     }
 
-    // Update last_used_at
-    await supabaseAdmin
-      .from("user_face_data")
-      .update({ last_used_at: new Date().toISOString() })
-      .eq("user_id", matchedUser.id)
-      .eq("is_active", true);
-
-    // Issue a real one-time Supabase magiclink token hash so browser verifyOtp establishes full session cookies
+    // Issue the one-time Supabase magiclink token hash immediately without waiting on audit writes
     const { data: linkData, error: linkError } = await supabaseAdmin.auth.admin.generateLink({
       type: "magiclink",
       email: matchedUser.email,
@@ -266,25 +277,38 @@ export async function authenticateWithFace(data: FaceAuthAttempt): Promise<{
       return { success: false, error: "Verified face, but failed to establish login session." };
     }
 
-    await Promise.all([
-      logFaceAuthAttempt({
-        userId: matchedUser.id,
-        success: true,
-        confidenceScore: bestDistance,
-        ipAddress: data.ipAddress,
-        userAgent: data.userAgent,
-      }),
-      logLoginAttempt({
-        userId: matchedUser.id,
-        status: "success",
-        userAgent: data.userAgent ?? null,
-        metadata: {
-          method: "face_unlock",
-          liveness: data.livenessChallenge || "blink_and_head_turn",
-          distance: Number(bestDistance.toFixed(4)),
-        },
-      }),
-    ]);
+    const verifiedUserId = matchedUser.id;
+    const verifiedDistance = bestDistance;
+
+    // Run last_used_at update + face_auth_logs + login_logs + after-hours notifications
+    // in the background after returning tokenHash so unlock feels instantaneous.
+    after(async () => {
+      await Promise.allSettled([
+        supabaseAdmin
+          .from("user_face_data")
+          .update({ last_used_at: new Date().toISOString() })
+          .eq("user_id", verifiedUserId)
+          .eq("is_active", true),
+        logFaceAuthAttempt({
+          userId: verifiedUserId,
+          success: true,
+          confidenceScore: verifiedDistance,
+          ipAddress: reqIp ?? undefined,
+          userAgent: reqUa ?? undefined,
+        }),
+        logLoginAttempt({
+          userId: verifiedUserId,
+          status: "success",
+          ipAddress: reqIp,
+          userAgent: reqUa,
+          metadata: {
+            method: "face_unlock",
+            liveness: data.livenessChallenge || "live_blink",
+            distance: Number(verifiedDistance.toFixed(4)),
+          },
+        }),
+      ]);
+    });
 
     const confidencePct = Math.min(99, Math.max(60, Math.round((1 - bestDistance / 1.1) * 100)));
 

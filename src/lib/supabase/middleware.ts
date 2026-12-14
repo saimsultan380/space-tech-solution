@@ -55,7 +55,13 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
     return NextResponse.redirect(url);
   }
 
-  if (session && pathname === "/login") {
+  // Never redirect POST / Server Action requests on /login: after signInWithPassword
+  // or verifyOtp sets session cookies in the browser, redirecting an in-flight POST
+  // action to GET /dashboard stalls Next.js App Router's transition queue.
+  const isServerAction =
+    request.method !== "GET" || request.headers.has("next-action");
+
+  if (session && pathname === "/login" && !isServerAction) {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
     return NextResponse.redirect(url);
