@@ -13,6 +13,8 @@ export interface SalesStats {
   utilityCount: number;
   insuranceCount: number;
   duplicateCount: number;
+  chargebackCount: number;
+  uncheckedCount: number;
 }
 
 const SALE_LIST_SELECT =
@@ -85,6 +87,8 @@ function emptyStats(): SalesStats {
     utilityCount: 0,
     insuranceCount: 0,
     duplicateCount: 0,
+    chargebackCount: 0,
+    uncheckedCount: 0,
   };
 }
 
@@ -146,6 +150,8 @@ async function fetchSalesStatsRpc(
     utilityCount: Number(row.utility_count || 0),
     insuranceCount: Number(row.insurance_count || 0),
     duplicateCount: 0,
+    chargebackCount: 0,
+    uncheckedCount: 0,
   };
 }
 
@@ -181,6 +187,7 @@ async function fetchSalesStatsFallback(
   }>;
 
   let chargebackImpactedAmount = 0;
+  let chargebackCount = 0;
   const totals = rows.reduce(
     (acc, row) => {
       const amount = Number(row.amount || 0);
@@ -191,6 +198,7 @@ async function fetchSalesStatsFallback(
       if (row.sale_type === "insurance") acc.insuranceCount += 1;
       if (row.chargebacks && row.chargebacks.length > 0) {
         chargebackImpactedAmount += charged;
+        chargebackCount += 1;
       }
       return acc;
     },
@@ -217,7 +225,67 @@ async function fetchSalesStatsFallback(
     utilityCount: totals.utilityCount,
     insuranceCount: totals.insuranceCount,
     duplicateCount: 0,
+    chargebackCount,
+    uncheckedCount: 0,
   };
+}
+
+/**
+ * Computes filtered chargeback IDs and unchecked (0 active notes & no chargeback)
+ * sale IDs in created_at DESC order, paginating past PostgREST's 1000-row cap.
+ */
+async function getFilteredStatusBuckets(
+  supabase: ReturnType<typeof createClient>,
+  filters?: {
+    status?: string;
+    sale_type?: string;
+    subtype?: string;
+    agent_id?: string;
+    from_date?: string;
+    to_date?: string;
+    search?: string;
+  },
+): Promise<{ chargebackIds: string[]; uncheckedIds: string[] }> {
+  type BucketRow = {
+    id: string;
+    chargebacks: Array<{ sale_id: string }> | null;
+    notes: Array<{ id: string; deleted_at: string | null }> | null;
+  };
+
+  const chargebackIds: string[] = [];
+  const uncheckedIds: string[] = [];
+
+  for (let from = 0; ; from += 1000) {
+    const query = applySalesFilters(
+      supabase
+        .from("sales")
+        .select("id, chargebacks(sale_id), notes(id, deleted_at)")
+        .order("created_at", { ascending: false })
+        .range(from, from + 999),
+      filters,
+    );
+
+    const { data, error } = await query;
+    if (error || !data || data.length === 0) break;
+
+    for (const row of data as unknown as BucketRow[]) {
+      const hasChargeback = Boolean(row.chargebacks && row.chargebacks.length > 0);
+      if (hasChargeback) {
+        chargebackIds.push(row.id);
+        continue;
+      }
+      const hasActiveNote = Boolean(
+        row.notes && row.notes.some((n) => !n.deleted_at),
+      );
+      if (!hasActiveNote) {
+        uncheckedIds.push(row.id);
+      }
+    }
+
+    if (data.length < 1000) break;
+  }
+
+  return { chargebackIds, uncheckedIds };
 }
 
 export interface DuplicateGroupMeta {
@@ -457,6 +525,8 @@ export async function getSales(filters?: {
   search?: string;
   duplicates_only?: string | boolean;
   dup_group?: string;
+  unchecked_only?: string | boolean;
+  chargebacks_only?: string | boolean;
 }): Promise<{
   data: Sale[];
   count: number;
@@ -471,20 +541,32 @@ export async function getSales(filters?: {
   const offset = (page - 1) * pageSize;
 
   const dupGroupsPromise = getDuplicateGroups(supabase);
+  const statusBucketsPromise = getFilteredStatusBuckets(supabase, filters);
 
   const isDupGroupFilter = Boolean(filters?.dup_group?.trim());
   const isDuplicatesOnly =
     isDupGroupFilter ||
     filters?.duplicates_only === "true" ||
     filters?.duplicates_only === true;
+  const isUncheckedOnly =
+    !isDuplicatesOnly &&
+    (filters?.unchecked_only === "true" || filters?.unchecked_only === true);
+  const isChargebacksOnly =
+    !isDuplicatesOnly &&
+    !isUncheckedOnly &&
+    (filters?.chargebacks_only === "true" || filters?.chargebacks_only === true);
 
   let salesRows: Sale[] = [];
   let count = 0;
   let dupGroupsResult: DuplicateGroupsResult;
+  let statusBuckets: { chargebackIds: string[]; uncheckedIds: string[] };
   let rpcStats: SalesStats | null = null;
 
   if (isDuplicatesOnly) {
-    dupGroupsResult = await dupGroupsPromise;
+    [dupGroupsResult, statusBuckets] = await Promise.all([
+      dupGroupsPromise,
+      statusBucketsPromise,
+    ]);
     const { dupIds, metaById, groupById, orderedDupIds } = dupGroupsResult;
 
     const orderIndex = new Map<string, number>();
@@ -617,9 +699,50 @@ export async function getSales(filters?: {
         utilityCount: totals.utilityCount,
         insuranceCount: totals.insuranceCount,
         duplicateCount: dupIds.size,
+        chargebackCount: statusBuckets.chargebackIds.length,
+        uncheckedCount: statusBuckets.uncheckedIds.length,
       };
     } else {
-      rpcStats = { ...emptyStats(), duplicateCount: dupIds.size };
+      rpcStats = {
+        ...emptyStats(),
+        duplicateCount: dupIds.size,
+        chargebackCount: statusBuckets.chargebackIds.length,
+        uncheckedCount: statusBuckets.uncheckedIds.length,
+      };
+    }
+  } else if (isUncheckedOnly || isChargebacksOnly) {
+    const statsPromise =
+      filters?.subtype && filters.subtype !== "all"
+        ? fetchSalesStatsFallback(supabase, filters)
+        : fetchSalesStatsRpc(supabase, filters).then(
+            (s) => s || fetchSalesStatsFallback(supabase, filters),
+          );
+
+    [dupGroupsResult, statusBuckets, rpcStats] = await Promise.all([
+      dupGroupsPromise,
+      statusBucketsPromise,
+      statsPromise,
+    ]);
+
+    const bucketIds = isUncheckedOnly
+      ? statusBuckets.uncheckedIds
+      : statusBuckets.chargebackIds;
+
+    count = bucketIds.length;
+    const pageIds = bucketIds.slice(offset, offset + pageSize);
+
+    if (pageIds.length > 0) {
+      const { data, error } = await supabase
+        .from("sales")
+        .select(SALE_LIST_SELECT)
+        .in("id", pageIds);
+      if (error) throw new Error(error.message);
+
+      const pageOrder = new Map<string, number>();
+      pageIds.forEach((id, idx) => pageOrder.set(id, idx));
+      salesRows = ((data || []) as unknown as Sale[]).sort(
+        (a, b) => (pageOrder.get(a.id) ?? 999) - (pageOrder.get(b.id) ?? 999),
+      );
     }
   } else {
     let query = supabase
@@ -636,11 +759,12 @@ export async function getSales(filters?: {
             (s) => s || fetchSalesStatsFallback(supabase, filters),
           );
 
-    const [{ data, error, count: totalCount }, resolvedStats, resolvedDups] =
+    const [{ data, error, count: totalCount }, resolvedStats, resolvedDups, resolvedBuckets] =
       await Promise.all([
         query.range(offset, offset + pageSize - 1),
         statsPromise,
         dupGroupsPromise,
+        statusBucketsPromise,
       ]);
 
     if (error) throw new Error(error.message);
@@ -649,6 +773,7 @@ export async function getSales(filters?: {
     count = totalCount || 0;
     rpcStats = resolvedStats;
     dupGroupsResult = resolvedDups;
+    statusBuckets = resolvedBuckets;
   }
 
   const { dupIds, metaById } = dupGroupsResult;
@@ -725,6 +850,8 @@ export async function getSales(filters?: {
   const stats =
     rpcStats ?? (await fetchSalesStatsFallback(supabase, filters)) ?? emptyStats();
   stats.duplicateCount = dupIds.size;
+  stats.chargebackCount = statusBuckets.chargebackIds.length;
+  stats.uncheckedCount = statusBuckets.uncheckedIds.length;
 
   return {
     data: salesRows,

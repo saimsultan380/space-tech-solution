@@ -825,6 +825,8 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
   const toDateFilter = searchParams.get("to_date") || "";
   const duplicatesFilter = searchParams.get("duplicates") || "";
   const dupGroupFilter = searchParams.get("dup_group") || "";
+  const uncheckedFilter = searchParams.get("unchecked") || "";
+  const chargebacksFilter = searchParams.get("chargebacks") || "";
 
   const updateFilters = (
     updates: Record<string, string | number | undefined>,
@@ -855,6 +857,7 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
     data: salesResponse,
     isLoading: salesLoading,
     error: salesError,
+    refetch: refetchSales,
   } = useQuery({
     queryKey: [
       "sales",
@@ -868,6 +871,8 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
       urlSearch,
       duplicatesFilter,
       dupGroupFilter,
+      uncheckedFilter,
+      chargebacksFilter,
     ],
     queryFn: () =>
       getSales({
@@ -881,6 +886,8 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
         search: urlSearch,
         duplicates_only: duplicatesFilter === "true",
         dup_group: dupGroupFilter || undefined,
+        unchecked_only: uncheckedFilter === "true",
+        chargebacks_only: chargebacksFilter === "true",
       }),
     staleTime: 15000,
     refetchInterval: 15000,
@@ -909,6 +916,8 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
       utilityCount: 0,
       insuranceCount: 0,
       duplicateCount: 0,
+      chargebackCount: 0,
+      uncheckedCount: 0,
     },
   } = salesResponse || {};
 
@@ -1141,6 +1150,11 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
                   ? salesError.message
                   : "An error occurred while loading sales"
               }
+              action={
+                <Button variant="outline" size="sm" onClick={() => void refetchSales()}>
+                  Retry
+                </Button>
+              }
             />
           </CardContent>
         </Card>
@@ -1180,16 +1194,32 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
         <Card className="bg-gradient-to-br from-blue-500/[0.12] to-indigo-500/[0.06]">
           <CardContent className="pt-5">
             <div className="mb-2 flex items-center justify-between">
-              <p className="text-xs text-muted-foreground">Filtered records</p>
+              <p className="text-xs text-muted-foreground">Total sales</p>
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-primary/10 text-primary">
                 <Database className="h-4 w-4" />
               </span>
             </div>
             <p className="text-2xl font-semibold">{stats.totalRecords}</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1">
+                <Shield className="h-3 w-3 text-blue-500" />
+                Insurance ={" "}
+                <strong className="font-semibold text-foreground">
+                  {stats.insuranceCount}
+                </strong>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Zap className="h-3 w-3 text-amber-500" />
+                Utility ={" "}
+                <strong className="font-semibold text-foreground">
+                  {stats.utilityCount}
+                </strong>
+              </span>
+            </div>
           </CardContent>
         </Card>
         <Card className="bg-gradient-to-br from-emerald-500/[0.12] to-teal-500/[0.06]">
@@ -1218,39 +1248,92 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
             </p>
           </CardContent>
         </Card>
-        <Card className="bg-gradient-to-br from-amber-500/[0.12] to-yellow-500/[0.06]">
+        <Card
+          className={`cursor-pointer transition-all ${
+            chargebacksFilter === "true"
+              ? "ring-2 ring-rose-500 bg-rose-500/10"
+              : "bg-gradient-to-br from-rose-500/[0.14] to-red-500/[0.06] hover:border-rose-500/50"
+          }`}
+          onClick={() =>
+            updateFilters({
+              chargebacks: chargebacksFilter === "true" ? undefined : "true",
+              unchecked: undefined,
+              duplicates: undefined,
+              dup_group: undefined,
+              page: 1,
+            })
+          }
+          title={
+            chargebacksFilter === "true"
+              ? "Showing chargeback sales (click to reset)"
+              : "Click to filter chargeback sales"
+          }
+        >
           <CardContent className="pt-5">
             <div className="mb-2 flex items-center justify-between">
-              <p className="text-xs text-muted-foreground">Avg charged</p>
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-warning/10 text-warning">
-                <Target className="h-4 w-4" />
+              <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                Chargebacks
+              </p>
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-rose-500/20 text-rose-600 dark:text-rose-400">
+                <AlertTriangle className="h-4 w-4" />
               </span>
             </div>
-            <p className="text-2xl font-semibold">
-              {formatCurrency(stats.avgChargedAmount, currency)}
+            <p className="text-2xl font-bold text-rose-600 dark:text-rose-400">
+              {stats.chargebackCount || 0}
+            </p>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {chargebacksFilter === "true" ? (
+                <span className="font-semibold text-rose-600 dark:text-rose-400">
+                  Active filter (click to reset)
+                </span>
+              ) : (
+                "Click to view chargebacks"
+              )}
             </p>
           </CardContent>
         </Card>
-        <Card className="bg-gradient-to-br from-orange-500/[0.12] to-amber-500/[0.06]">
+        <Card
+          className={`cursor-pointer transition-all ${
+            uncheckedFilter === "true"
+              ? "ring-2 ring-violet-500 bg-violet-500/10"
+              : "bg-gradient-to-br from-violet-500/[0.14] to-purple-500/[0.06] hover:border-violet-500/50"
+          }`}
+          onClick={() =>
+            updateFilters({
+              unchecked: uncheckedFilter === "true" ? undefined : "true",
+              chargebacks: undefined,
+              duplicates: undefined,
+              dup_group: undefined,
+              page: 1,
+            })
+          }
+          title={
+            uncheckedFilter === "true"
+              ? "Showing unchecked sales without notes (click to reset)"
+              : "Click to filter unchecked sales (no notes, excluding chargebacks)"
+          }
+        >
           <CardContent className="pt-5">
             <div className="mb-2 flex items-center justify-between">
-              <p className="text-xs text-muted-foreground">Utility sales</p>
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-amber-500/10 text-amber-500">
-                <Zap className="h-4 w-4" />
+              <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">
+                Unchecked
+              </p>
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-violet-500/20 text-violet-600 dark:text-violet-400">
+                <FileText className="h-4 w-4" />
               </span>
             </div>
-            <p className="text-2xl font-semibold">{stats.utilityCount}</p>
-          </CardContent>
-        </Card>
-        <Card className="bg-gradient-to-br from-sky-500/[0.12] to-blue-500/[0.06]">
-          <CardContent className="pt-5">
-            <div className="mb-2 flex items-center justify-between">
-              <p className="text-xs text-muted-foreground">Insurance sales</p>
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-blue-500/10 text-blue-500">
-                <Shield className="h-4 w-4" />
-              </span>
-            </div>
-            <p className="text-2xl font-semibold">{stats.insuranceCount}</p>
+            <p className="text-2xl font-bold text-violet-600 dark:text-violet-400">
+              {stats.uncheckedCount || 0}
+            </p>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {uncheckedFilter === "true" ? (
+                <span className="font-semibold text-violet-600 dark:text-violet-400">
+                  Active filter (click to reset)
+                </span>
+              ) : (
+                "No notes (excl. chargebacks)"
+              )}
+            </p>
           </CardContent>
         </Card>
         <Card
@@ -1263,6 +1346,8 @@ export function SalesClient({ userRole, userId }: SalesClientProps) {
             updateFilters({
               duplicates: duplicatesFilter === "true" || dupGroupFilter ? undefined : "true",
               dup_group: undefined,
+              unchecked: undefined,
+              chargebacks: undefined,
               page: 1,
             })
           }
