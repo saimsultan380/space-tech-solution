@@ -159,7 +159,7 @@ export async function checkIn() {
   }
 }
 
-export async function checkOut() {
+export async function checkOut(options?: { fromSignOut?: boolean }) {
   try {
     const user = await requireAuth();
     const supabase = await createClient();
@@ -190,13 +190,7 @@ export async function checkOut() {
     }
 
     const relNow = relMinutesForShiftDate(record.date, settings, now);
-    if (relNow < window.earliestCheckOutRel) {
-      return {
-        ok: false,
-        error: `Check-out is not available yet. You can check out after ${formatTime12h(window.earliestCheckOutRel)} (PKT).`,
-      };
-    }
-    if (relNow > window.latestCheckOutRel) {
+    if (!options?.fromSignOut && relNow > window.latestCheckOutRel) {
       return {
         ok: false,
         error: `Check-out window has closed. Check-out was available until ${formatTime12h(window.latestCheckOutRel)} (PKT).`,

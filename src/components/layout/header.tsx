@@ -198,7 +198,7 @@ export function Header({
     setCheckoutBusy(true);
     setCheckoutError("");
     try {
-      const res = await checkOut();
+      const res = await checkOut({ fromSignOut: true });
       if (!res.ok) {
         setCheckoutError(res.error || "Unable to check out right now.");
         setCheckoutBusy(false);
